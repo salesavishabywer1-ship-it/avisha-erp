@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from datetime import datetime
 from pathlib import Path
@@ -86,9 +87,9 @@ def _append_cache(parsed: dict[str, Any], raw: str) -> None:
         qty = float(parsed.get("qty") or 0)
         rate = float(parsed.get("rate") or 0)
         gst_pct = float(parsed.get("gst_pct") or 0)
-        base = float(parsed.get("amount") or (qty * rate))
-        gst_amt = round(base * (gst_pct / 100.0), 2)
-        total = round(base + gst_amt, 2)
+        base = float(parsed.get("base_amount") or parsed.get("amount") or (qty * rate))
+        gst_amt = float(parsed.get("gst_amount") if parsed.get("gst_amount") is not None else round(base * (gst_pct / 100.0), 2))
+        total = float(parsed.get("total_amount") if parsed.get("total_amount") is not None else round(base + gst_amt, 2))
         gst_type = parsed.get("gst_type") or ("GST" if gst_pct > 0 else "Non-GST")
         data["Material_In"].append([
             now, parsed.get("material") or "Material", qty, parsed.get("unit") or "Nos",
@@ -109,10 +110,13 @@ def _append_cache(parsed: dict[str, Any], raw: str) -> None:
             parsed.get("gst_type") or "Non-GST", parsed.get("description") or raw,
         ])
     elif etype == "CONT":
+        desc = str(parsed.get("description") or raw)
+        is_final = bool(re.search(r"\b(final|complete|completed|full|settle|settled|done|closed)\b", desc.lower()))
+        entry_type = parsed.get("entry_type") or ("Final Payment" if is_final else "Advance")
         data["Contractor_Ledger"].append([
             now, parsed.get("supplier_or_party") or "Contractor", parsed.get("work_area") or "Site",
-            parsed.get("entry_type") or "Advance", float(parsed.get("amount") or 0),
-            parsed.get("mode") or "UPI", parsed.get("ref_no") or "", parsed.get("description") or raw,
+            entry_type, float(parsed.get("amount") or 0),
+            parsed.get("mode") or "UPI", parsed.get("ref_no") or "", desc,
         ])
     elif etype == "EXP":
         total = float(parsed.get("amount") or 0)
@@ -251,11 +255,12 @@ async def erp_delete(request: Request):
     body = await request.json()
     sheet = str(body.get("sheet") or "").strip()
     row_index = int(body.get("row_index") or 0)
+    row_data = body.get("row_data")
     allowed_sheets = {"Material_In", "Material_Out", "Vendor_Payments", "Other_Expenses", "Contractor_Ledger"}
     if sheet not in allowed_sheets or row_index < 2:
         return JSONResponse({"status": "error", "message": "Invalid sheet or row_index"}, status_code=400)
     removed = _delete_cache_row(sheet, row_index)
-    sheet_res = await _post_sheet({"action": "delete_row", "sheet": sheet, "row_index": row_index})
+    sheet_res = await _post_sheet({"action": "delete_row", "sheet": sheet, "row_index": row_index, "row_data": row_data})
     return {"status": "ok", "cache_removed": removed, "sheet": sheet_res}
 
 
@@ -401,11 +406,14 @@ def erp_app():
       <input id="eQtyOrAmt" type="number" step="any" placeholder="Qty or Amount"/>
       <input id="eRateOrMode" placeholder="Rate (IN) or Mode (UPI/NEFT)"/>
     </div>
-    <select id="eGst">
-      <option value="Non-GST">Non-GST</option>
-      <option value="GST">GST</option>
-    </select>
-    <textarea id="eNotes" rows="2" placeholder="Description / Notes"></textarea>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <select id="eGst" onchange="document.getElementById('eGstPct').value = this.value==='GST' ? 18 : 0">
+        <option value="Non-GST">Non-GST</option>
+        <option value="GST">GST</option>
+      </select>
+      <input id="eGstPct" type="number" step="any" value="0" placeholder="GST % (e.g. 12, 18)"/>
+    </div>
+    <textarea id="eNotes" rows="2" placeholder="Description / Notes (use 'full payment' or 'completed' for final contractor payment)"></textarea>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button class="btn" onclick="closeModal()">Cancel</button>
       <button class="btn btn-dark" onclick="submitEntry()">Save</button>
@@ -418,6 +426,19 @@ let STATE = { data:{}, summary:{}, tab:'summary' };
 const fmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', {maximumFractionDigits:0});
 const num = v => { const n = Number(v); return isNaN(n) ? 0 : n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+
+function normalizeMatKey(name){
+  const s = String(name || 'material').trim().toLowerCase();
+  if (/^do(a|o)rs?$/.test(s)) return 'door';
+  return s;
+}
+
+function fmtGstPct(val){
+  const n = num(val);
+  if (n <= 0) return '0%';
+  const pct = n <= 1 ? n * 100 : n;
+  return (Math.round(pct * 10) / 10) + '%';
+}
 
 function rowsWithIdx(name){
   const arr = STATE.data[name] || [];
@@ -470,12 +491,27 @@ async function submitEntry(){
   const val = num(document.getElementById('eQtyOrAmt').value);
   const extra = document.getElementById('eRateOrMode').value.trim();
   const gst_type = document.getElementById('eGst').value;
+  const gst_pct = gst_type === 'GST' ? num(document.getElementById('eGstPct').value || 18) : 0;
   const description = document.getElementById('eNotes').value.trim();
-  const parsed = { type, gst_type, gst_pct: gst_type==='GST'?18:0, description };
-  if(type==='IN'){ parsed.material=party; parsed.qty=val; parsed.rate=num(extra); parsed.unit='Nos'; }
+  const parsed = { type, gst_type, gst_pct, description };
+  if(type==='IN'){
+    parsed.material = party;
+    parsed.qty = val;
+    parsed.rate = num(extra);
+    parsed.unit = 'Nos';
+    parsed.base_amount = Math.round(parsed.qty * parsed.rate * 100) / 100;
+    parsed.gst_amount = Math.round(parsed.base_amount * (gst_pct / 100) * 100) / 100;
+    parsed.total_amount = Math.round((parsed.base_amount + parsed.gst_amount) * 100) / 100;
+  }
   else if(type==='OUT'){ parsed.material=party; parsed.qty=val; parsed.work_area=extra||'Site'; }
   else if(type==='PAY'){ parsed.supplier_or_party=party; parsed.amount=val; parsed.mode=extra||'UPI'; }
-  else if(type==='CONT'){ parsed.supplier_or_party=party; parsed.amount=val; parsed.mode=extra||'UPI'; }
+  else if(type==='CONT'){
+    const isFinal = /\b(final|complete|completed|full|settle|settled|done|closed)\b/i.test(description);
+    parsed.supplier_or_party = party;
+    parsed.amount = val;
+    parsed.mode = extra || 'UPI';
+    parsed.entry_type = isFinal ? 'Final Payment' : 'Advance';
+  }
   else { parsed.category=party||'Miscellaneous'; parsed.amount=val; parsed.mode=extra||'UPI'; }
   await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val}`, parsed})});
   closeModal();
@@ -486,10 +522,11 @@ async function deleteRow(sheet, rowIndex){
   if(!confirm('Delete this entry?')) return;
   const badge = document.getElementById('statusBadge');
   badge.textContent = 'Deleting...';
+  const rowObj = rowsWithIdx(sheet).find(x => x.row_index === rowIndex);
   await fetch('/api/erp/delete', {
     method:'POST',
     headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({ sheet, row_index: rowIndex })
+    body:JSON.stringify({ sheet, row_index: rowIndex, row_data: rowObj ? rowObj.r : [] })
   });
   await loadErp();
 }
@@ -533,10 +570,9 @@ function makeTable(headers, rowsData){
 
 function buildStockBalance(matInItems, matOutItems){
   const map = new Map();
-  const keyOf = name => String(name || 'Material').trim().toLowerCase();
   for(const it of matInItems){
     const label = String(it.r[1] || 'Material').trim();
-    const k = keyOf(label);
+    const k = normalizeMatKey(label);
     const cur = map.get(k) || { name: label, unit: it.r[3] || 'Nos', inQty: 0, outQty: 0 };
     cur.inQty += num(it.r[2]);
     if(it.r[3]) cur.unit = it.r[3];
@@ -544,7 +580,7 @@ function buildStockBalance(matInItems, matOutItems){
   }
   for(const it of matOutItems){
     const label = String(it.r[1] || 'Material').trim();
-    const k = keyOf(label);
+    const k = normalizeMatKey(label);
     const cur = map.get(k) || { name: label, unit: 'Nos', inQty: 0, outQty: 0 };
     cur.outQty += num(it.r[2]);
     map.set(k, cur);
@@ -561,7 +597,7 @@ function buildStockBalance(matInItems, matOutItems){
   });
 }
 
-function buildPartyLedger(billMap, payMap, mode){
+function buildPartyLedger(billMap, payMap, finalSet){
   const names = new Set([...billMap.keys(), ...payMap.keys()]);
   const out = [];
   for(const k of names){
@@ -572,8 +608,11 @@ function buildPartyLedger(billMap, payMap, mode){
     const paid = p.amt;
     const pending = Math.max(0, billed - paid);
     const advance = Math.max(0, paid - billed);
-    const status = pending > 0 ? '<span class="pill-low">Pending</span>'
-      : (advance > 0 ? '<span class="pill-ok">Advance</span>' : '<span class="pill-ok">Paid</span>');
+    const isFinal = finalSet && finalSet.has(k);
+    const status = isFinal
+      ? '<span class="pill-ok">Paid / Completed</span>'
+      : (pending > 0 ? '<span class="pill-low">Pending</span>'
+        : (advance > 0 ? '<span class="pill-ok">Advance</span>' : '<span class="pill-ok">Paid</span>'));
     out.push({
       cells: [esc(label), fmt(billed), fmt(paid), fmt(pending), fmt(advance), status]
     });
@@ -651,13 +690,13 @@ function render(){
 
   if(STATE.tab==='materials'){
     title.textContent='Materials (Stock Balance, IN & OUT)';
-    sub.textContent='Remaining stock with OK / Low alert, plus deletable IN & OUT entries';
+    sub.textContent='Remaining stock with Base / GST % / GST Amt / Total breakdown';
     const stockRows = buildStockBalance(matIn, matOut);
     el.innerHTML = '<h3>Stock Balance (IN − OUT)</h3>'
       + makeTable(['Material','Total IN','Total OUT','Balance','Unit','Status'], stockRows)
       + '<h3>Stock In</h3>'
-      + makeTable(['Date','Material','Qty','Unit','Rate','Total','Vendor','GST','Notes','Action'], matIn.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[8]),esc(x.r[9]),esc(x.r[11]||'Non-GST'),esc(x.r[12])],
+      + makeTable(['Date','Material','Qty','Unit','Rate','Base Amt','GST %','GST Amt','Total','Vendor','GST','Notes','Action'], matIn.map(x=>({
+          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),esc(x.r[11]||'Non-GST'),esc(x.r[12])],
           deleteMeta:{sheet:'Material_In', row_index:x.row_index}
         })))
       + '<h3>Stock Out</h3>'
@@ -694,7 +733,7 @@ function render(){
         <div class="kpi adv"><small>Advance</small><strong>${fmt(matAdv)}</strong></div>
       </div>`
       + '<h3>Vendor Ledger Summary</h3>'
-      + makeTable(['Vendor','Billed','Paid','Pending','Advance','Status'], buildPartyLedger(billMap, payMap, 'vendor'))
+      + makeTable(['Vendor','Billed','Paid','Pending','Advance','Status'], buildPartyLedger(billMap, payMap))
       + '<h3>Payment Entries</h3>'
       + makeTable(['Date','Vendor','Amount','Mode','Ref','GST','Notes','Action'], pay.map(x=>({
           cells:[esc(x.r[0]),esc(x.r[1]),fmt(x.r[2]),esc(x.r[3]),esc(x.r[4]),esc(x.r[5]),esc(x.r[6])],
@@ -706,11 +745,16 @@ function render(){
   if(STATE.tab==='contractors'){
     title.textContent='Contractors (Bills, Advance, Pending & Paid)';
     sub.textContent='Contractor-wise ledger status and deletable entries';
-    const billMap = new Map(), payMap = new Map();
+    const billMap = new Map(), payMap = new Map(), finalSet = new Set();
     for(const x of cont){
       const name = String(x.r[1] || 'Contractor').trim();
       const k = name.toLowerCase();
-      const isBill = /bill/i.test(String(x.r[3]));
+      const entryType = String(x.r[3] || '');
+      const notes = String(x.r[7] || '');
+      if (/\b(final|complete|completed|full|settle|settled|done|closed)\b/i.test(entryType + ' ' + notes)) {
+        finalSet.add(k);
+      }
+      const isBill = /bill/i.test(entryType);
       const targetMap = isBill ? billMap : payMap;
       const cur = targetMap.get(k) || {name, amt:0};
       cur.amt += num(x.r[4]);
@@ -724,7 +768,7 @@ function render(){
         <div class="kpi adv"><small>Advance Excess</small><strong>${fmt(contAdv)}</strong></div>
       </div>`
       + '<h3>Contractor Ledger Summary</h3>'
-      + makeTable(['Contractor','Bills','Paid / Advance','Pending','Advance','Status'], buildPartyLedger(billMap, payMap, 'cont'))
+      + makeTable(['Contractor','Bills','Paid / Advance','Pending','Advance','Status'], buildPartyLedger(billMap, payMap, finalSet))
       + '<h3>Ledger Entries</h3>'
       + makeTable(['Date','Contractor','Work Area','Type','Amount','Mode','Ref','Notes','Action'], cont.map(x=>({
           cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),esc(x.r[3]),fmt(x.r[4]),esc(x.r[5]),esc(x.r[6]),esc(x.r[7])],
@@ -734,12 +778,12 @@ function render(){
   }
 
   if(STATE.tab==='gst'){
-    title.textContent='GST vs Non-GST Bills'; sub.textContent='Segregated tax visibility across materials & expenses';
+    title.textContent='GST vs Non-GST Bills'; sub.textContent='Base amount, GST %, GST amount, and Total breakdown';
     const list = [
-      ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),esc(x.r[11]||(num(x.r[7])>0?'GST':'Non-GST')),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
-      ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
+      ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),esc(x.r[11]||(num(x.r[7])>0?'GST':'Non-GST')),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
+      ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
     ];
-    el.innerHTML = makeTable(['Date','Source','Item/Category','Party','GST Type','GST Amt','Total','Action'], list);
+    el.innerHTML = makeTable(['Date','Source','Item/Category','Party','GST Type','Base Amt','GST %','GST Amt','Total','Action'], list);
     return;
   }
 
@@ -751,8 +795,8 @@ function render(){
   const [t, s, items] = expTabMap[STATE.tab];
   title.textContent = t;
   sub.textContent = s;
-  el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes','Action'], items.map(x=>({
-    cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),esc(x.r[9])],
+  el.innerHTML = makeTable(['Date','Category','Description','Base Amt','GST Amt','Total','Party','Status','Notes','Action'], items.map(x=>({
+    cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),fmt(x.r[3]),fmt(x.r[4]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),esc(x.r[9])],
     deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}
   })));
 }
