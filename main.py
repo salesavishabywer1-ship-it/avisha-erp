@@ -259,13 +259,12 @@ def erp_app():
 <link rel="icon" href="/icon.png"/>
 <link rel="apple-touch-icon" href="/icon.png"/>
 <title>WER1 Group — Material Stock & Spend</title>
-<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <style>
-  :root{--maroon:#2d090b;--gold:#d4a038;--bg:#f5f2ec;--card:#fff;--ink:#1b1817;--green:#0b7a4b;--red:#c81e4b;}
+  :root{--maroon:#2d090b;--gold:#d4a038;--bg:#f5f2ec;--card:#f8f5ef;--ink:#1b1817;--green:#0b7a4b;--red:#c81e4b;--border:#dfd6c7;}
   *{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
   body{margin:0;background:var(--bg);color:var(--ink)}
-  .wrap{max-width:1120px;margin:0 auto;padding:16px}
-  .login-box{max-width:400px;margin:80px auto;background:#fff;padding:24px;border-radius:18px;border:1px solid #e5ddd0;box-shadow:0 12px 30px rgba(0,0,0,.08)}
+  .wrap{max-width:1180px;margin:0 auto;padding:16px}
+  .login-box{max-width:400px;margin:80px auto;background:#fff;padding:24px;border-radius:18px;border:1px solid var(--border);box-shadow:0 12px 30px rgba(0,0,0,.08)}
   .hero{background:linear-gradient(135deg,#240608,#3b0d10);color:#fff;border-radius:18px;padding:18px;border:1px solid rgba(212,160,56,.35)}
   .hero-top{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.15);padding-bottom:14px}
   .brand{display:flex;align-items:center;gap:12px}
@@ -276,19 +275,29 @@ def erp_app():
   .tab.active{background:#fff;color:var(--maroon)}
   .t-mat{background:#e59a1c;color:#1b1817}.t-ven{background:#2563eb}.t-con{background:#0284c7}
   .t-gst{background:#047857}.t-sal{background:#6d28d9}.t-leg{background:#7e22ce}.t-add{background:#d4a038;color:#1b1817}
-  .panel{background:var(--card);border-radius:16px;padding:16px;margin-top:14px;border:1px solid #e7dfd1}
+  .panel{background:var(--card);border-radius:16px;padding:16px;margin-top:14px;border:1px solid var(--border)}
   .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}
   .kpi{border-radius:14px;padding:18px;color:#fff}
-  .kpi.total{background:#0f172a}.kpi.paid{background:var(--green)}.kpi.pend{background:var(--red)}
-  .kpi small{opacity:.85;display:block}.kpi strong{font-size:28px;display:block;margin-top:6px}
-  .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:14px}
-  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
+  .kpi.total{background:#182436}.kpi.paid{background:#167a58}.kpi.pend{background:#a62639}
+  .kpi small{opacity:.9;display:block;font-size:12px}.kpi strong{font-size:28px;display:block;margin-top:6px}
+  .donut-wide{background:#f3efe7;border:1px solid var(--border);border-radius:16px;padding:18px;margin-top:14px;display:flex;flex-direction:column;align-items:center}
+  .donut-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:14px}
+  .dcard{background:#f3efe7;border:1px solid var(--border);border-radius:16px;padding:16px;display:flex;flex-direction:column;align-items:center}
+  .dcard h4{margin:0 0 12px;font-size:14px;color:#2c2520}
+  .ring{width:136px;height:136px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative}
+  .ring-in{width:92px;height:92px;border-radius:50%;background:#f8f5ef;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+  .ring-in b{font-size:20px;line-height:1.1;color:#1b1817}
+  .ring-in span{font-size:10px;font-weight:700;color:#6b625b;letter-spacing:.6px;margin-top:2px}
+  .dlegend{width:100%;max-width:250px;margin-top:14px;font-size:12px}
+  .drow{display:flex;justify-content:space-between;align-items:center;padding:3px 0}
+  .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}
+  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px;background:#fff;border-radius:10px;overflow:hidden}
   th,td{padding:9px 10px;border-bottom:1px solid #ece6dc;text-align:left}
   th{background:#faf6ef;color:#4a3f35;position:sticky;top:0}
   .btn{border:0;border-radius:10px;padding:9px 14px;font-weight:700;cursor:pointer}
   .btn-gold{background:var(--gold);color:#1b1817}.btn-dark{background:var(--maroon);color:#fff}
   .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#2d090b;color:#f3d28a;font-size:12px;font-weight:700}
-  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:16px}
+  .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}
   .modal{background:#fff;border-radius:16px;padding:18px;width:100%;max-width:440px}
   .modal input,.modal select,.modal textarea,.login-box input{width:100%;padding:10px;margin:8px 0 12px;border:1px solid #d6cec0;border-radius:8px}
 </style>
@@ -375,7 +384,6 @@ def erp_app():
 
 <script>
 let STATE = { data:{}, summary:{}, tab:'summary' };
-let ch1, ch2;
 const fmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', {maximumFractionDigits:0});
 const rows = name => (STATE.data[name] || []).slice(1).filter(r => r.some(c => c !== '' && c !== null && c !== undefined));
 const num = v => { const n = Number(v); return isNaN(n) ? 0 : n; };
@@ -431,6 +439,26 @@ async function submitEntry(){
   loadErp();
 }
 
+function donutCard(title, centerTag, aLabel, aVal, aColor, bLabel, bVal, bColor, wide=false){
+  const total = aVal + bVal;
+  const pct = total > 0 ? Math.round((aVal / total) * 100) : 0;
+  const deg = Math.round((pct / 100) * 360);
+  const ringBg = total > 0
+    ? `conic-gradient(${aColor} 0deg ${deg}deg, ${bColor} ${deg}deg 360deg)`
+    : `conic-gradient(${bColor} 0deg 360deg)`;
+  const head = title ? `<h4>${title}</h4>` : '';
+  return `<div class="${wide ? 'donut-wide' : 'dcard'}">
+    ${head}
+    <div class="ring" style="background:${ringBg}">
+      <div class="ring-in"><b>${pct}%</b><span>${centerTag}</span></div>
+    </div>
+    <div class="dlegend">
+      <div class="drow"><span><i class="dot" style="background:${aColor}"></i>${aLabel}</span><strong>${fmt(aVal)}</strong></div>
+      <div class="drow"><span><i class="dot" style="background:${bColor}"></i>${bLabel}</span><strong>${fmt(bVal)}</strong></div>
+    </div>
+  </div>`;
+}
+
 function makeTable(headers, list){
   if(!list.length) return '<p style="color:#6b625b">No records found.</p>';
   return `<table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>` +
@@ -445,9 +473,28 @@ function render(){
   const pay = rows('Vendor_Payments'), exp = rows('Other_Expenses'), cont = rows('Contractor_Ledger');
 
   const matTotal = matIn.reduce((s,r)=>s+num(r[8]),0);
+  const matPaid = pay.reduce((s,r)=>s+num(r[2]),0);
+  const matPend = Math.max(0, matTotal - matPaid);
+
+  const contBills = cont.filter(r=>/bill/i.test(String(r[3]))).reduce((s,r)=>s+num(r[4]),0);
+  const contPaid = cont.filter(r=>!/bill/i.test(String(r[3]))).reduce((s,r)=>s+num(r[4]),0);
+  const contPend = Math.max(0, contBills - contPaid);
+
+  const isSales = r => /sale|broker|cp|marketing/i.test(String(r[1])+String(r[2]));
+  const isLegal = r => /legal|rera|advocate|stamp/i.test(String(r[1]));
+  const splitExp = list => {
+    const paid = list.filter(r=>String(r[7]||'Paid').toLowerCase()==='paid').reduce((s,r)=>s+num(r[5]),0);
+    const pend = list.filter(r=>String(r[7]||'Paid').toLowerCase()!=='paid').reduce((s,r)=>s+num(r[5]),0);
+    return [paid, pend];
+  };
+
+  const [salesPaid, salesPend] = splitExp(exp.filter(isSales));
+  const [legalPaid, legalPend] = splitExp(exp.filter(isLegal));
+  const [miscPaid, miscPend] = splitExp(exp.filter(r=>!isSales(r)&&!isLegal(r)));
+
   const expTotal = exp.reduce((s,r)=>s+num(r[5]),0);
-  const paidTotal = pay.reduce((s,r)=>s+num(r[2]),0) + exp.filter(r=>String(r[7]||'Paid').toLowerCase()==='paid').reduce((s,r)=>s+num(r[5]),0);
-  const totalLogged = STATE.summary.total_logged ?? (matTotal + expTotal);
+  const paidTotal = matPaid + contPaid + salesPaid + legalPaid + miscPaid;
+  const totalLogged = STATE.summary.total_logged ?? (matTotal + contBills + expTotal);
   const pendingTotal = Math.max(0, totalLogged - paidTotal);
 
   if(STATE.tab==='summary'){
@@ -456,19 +503,23 @@ function render(){
     const gstSum = matIn.filter(r=>String(r[11]).toLowerCase()==='gst'||num(r[7])>0).reduce((s,r)=>s+num(r[8]),0)
       + exp.filter(r=>String(r[8]).toLowerCase()==='gst'||num(r[4])>0).reduce((s,r)=>s+num(r[5]),0);
     const nonGstSum = Math.max(0, totalLogged - gstSum);
+
     el.innerHTML = `
       <div class="grid3">
         <div class="kpi total"><small>Overall Total Expense</small><strong>${fmt(totalLogged)}</strong></div>
         <div class="kpi paid"><small>Overall Paid</small><strong>${fmt(paidTotal)}</strong></div>
         <div class="kpi pend"><small>Overall Pending</small><strong>${fmt(pendingTotal)}</strong></div>
       </div>
-      <div class="charts">
-        <div class="panel"><canvas id="c1"></canvas></div>
-        <div class="panel"><canvas id="c2"></canvas></div>
+      ${donutCard('', 'OVERALL', 'Paid', paidTotal, '#167a58', 'Pending', pendingTotal, '#c43b4b', true)}
+      <div class="donut-grid">
+        ${donutCard('Material Payment', 'MAT', 'Paid', matPaid, '#167a58', 'Pending', matPend, '#c43b4b')}
+        ${donutCard('Vendors', 'VEND', 'Paid', matPaid, '#2563eb', 'Pending', matPend, '#e07a35')}
+        ${donutCard('Contractors', 'CONT', 'Paid', contPaid, '#2563eb', 'Pending', contPend, '#e04f35')}
+        ${donutCard('GST Bills', 'GST', 'GST Bill', gstSum, '#0f8a8a', 'Without GST', nonGstSum, '#94a3b8')}
+        ${donutCard('Sales', 'SALES', 'Paid', salesPaid, '#2563eb', 'Pending', salesPend, '#e07a35')}
+        ${donutCard('Legal', 'LEGAL', 'Paid', legalPaid, '#7c3aed', 'Pending', legalPend, '#e13b67')}
+        ${donutCard('Miscellaneous', 'MISC', 'Paid', miscPaid, '#167a58', 'Pending', miscPend, '#d97706')}
       </div>`;
-    if(ch1) ch1.destroy(); if(ch2) ch2.destroy();
-    ch1 = new Chart(document.getElementById('c1'), {type:'doughnut', data:{labels:['Paid','Pending'], datasets:[{data:[paidTotal,pendingTotal], backgroundColor:['#0b7a4b','#c81e4b']}]}});
-    ch2 = new Chart(document.getElementById('c2'), {type:'doughnut', data:{labels:['GST Bills','Non-GST Bills'], datasets:[{data:[gstSum,nonGstSum], backgroundColor:['#047857','#d4a038']}]}});
     return;
   }
   if(STATE.tab==='materials'){
@@ -489,14 +540,14 @@ function render(){
   }
   if(STATE.tab==='sales'){
     title.textContent='Sales'; sub.textContent='Sales & brokerage related expenses';
-    el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(r=>/sale|broker|cp|marketing/i.test(String(r[1])+String(r[2])))); return;
+    el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(isSales)); return;
   }
   if(STATE.tab==='legal'){
     title.textContent='Legal'; sub.textContent='Legal fees, RERA, agreements, and notes';
-    el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(r=>/legal|rera|advocate|stamp/i.test(String(r[1])))); return;
+    el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(isLegal)); return;
   }
   title.textContent='Miscellaneous'; sub.textContent='Other site & office expenses';
-  el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(r=>!/sale|broker|cp|marketing|legal|rera|advocate|stamp/i.test(String(r[1]))));
+  el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(r=>!isSales(r)&&!isLegal(r)));
 }
 
 async function loadErp(){
