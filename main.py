@@ -3,17 +3,21 @@ import hmac
 import os
 import secrets
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
-app = FastAPI(title="Avisha Project ERP")
+app = FastAPI(title="WER1 Group — Material Stock & Spend")
 
 ERP_PASSWORD = os.getenv("ERP_PASSWORD", "").strip()
 ERP_SESSION_SECRET = os.getenv("ERP_SESSION_SECRET", "").strip() or secrets.token_hex(32)
 ERP_SHEET_WEBHOOK_URL = os.getenv("ERP_SHEET_WEBHOOK_URL", "").strip()
+
+BASE_DIR = Path(__file__).resolve().parent
+CUSTOM_ICON_PATH = BASE_DIR / "erp-icon.png"
 
 ERP_CACHE: dict[str, Any] = {
     "data": {
@@ -126,7 +130,56 @@ def _append_cache(parsed: dict[str, Any], raw: str) -> None:
 
 @app.get("/")
 def root():
-    return {"status": "ok", "app": "avisha-project-erp", "auth_required": True}
+    return {"status": "ok", "app": "WER1 Stock", "auth_required": True}
+
+
+@app.get("/manifest.json")
+def manifest():
+    if CUSTOM_ICON_PATH.exists():
+        icons = [
+            {"src": "/icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+        ]
+    else:
+        icons = [
+            {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
+        ]
+    return JSONResponse({
+        "name": "WER1 Stock",
+        "short_name": "WER1 Stock",
+        "start_url": "/app",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#f5f2ec",
+        "theme_color": "#2d090b",
+        "icons": icons,
+    })
+
+
+@app.get("/icon.png")
+def app_icon_png():
+    if CUSTOM_ICON_PATH.exists():
+        return FileResponse(CUSTOM_ICON_PATH, media_type="image/png")
+    return app_icon_svg()
+
+
+@app.get("/icon.svg")
+def app_icon_svg():
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+      <rect width="512" height="512" rx="112" fill="#2d090b"/>
+      <circle cx="256" cy="256" r="168" fill="none" stroke="#d4a038" stroke-width="18"/>
+      <text x="256" y="305" text-anchor="middle" font-size="168" font-family="Arial, sans-serif" font-weight="700" fill="#f3d28a">W</text>
+    </svg>"""
+    return HTMLResponse(content=svg, media_type="image/svg+xml")
+
+
+@app.get("/sw.js")
+def service_worker():
+    js = """
+    self.addEventListener('install', () => self.skipWaiting());
+    self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
+    """
+    return HTMLResponse(content=js, media_type="application/javascript")
 
 
 @app.post("/api/erp/login")
@@ -201,7 +254,11 @@ def erp_app():
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>Avisha Project ERP</title>
+<meta name="theme-color" content="#2d090b"/>
+<link rel="manifest" href="/manifest.json"/>
+<link rel="icon" href="/icon.png"/>
+<link rel="apple-touch-icon" href="/icon.png"/>
+<title>WER1 Group — Material Stock & Spend</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <style>
   :root{--maroon:#2d090b;--gold:#d4a038;--bg:#f5f2ec;--card:#fff;--ink:#1b1817;--green:#0b7a4b;--red:#c81e4b;}
@@ -211,6 +268,8 @@ def erp_app():
   .login-box{max-width:400px;margin:80px auto;background:#fff;padding:24px;border-radius:18px;border:1px solid #e5ddd0;box-shadow:0 12px 30px rgba(0,0,0,.08)}
   .hero{background:linear-gradient(135deg,#240608,#3b0d10);color:#fff;border-radius:18px;padding:18px;border:1px solid rgba(212,160,56,.35)}
   .hero-top{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(255,255,255,.15);padding-bottom:14px}
+  .brand{display:flex;align-items:center;gap:12px}
+  .brand-logo{width:46px;height:46px;border-radius:12px;object-fit:cover;border:1px solid rgba(212,160,56,.5)}
   .brand h1{margin:0;font-size:20px}.brand p{margin:3px 0 0;color:#f3d28a;font-size:13px}
   .tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
   .tab{border:0;border-radius:10px;padding:9px 13px;font-weight:700;font-size:13px;cursor:pointer;color:#fff;background:#3a3f4a}
@@ -236,8 +295,13 @@ def erp_app():
 </head>
 <body>
 <div id="loginView" class="login-box" style="display:none">
-  <h2 style="margin:0 0 6px;color:var(--maroon)">Avisha Project ERP Login</h2>
-  <p style="margin:0 0 14px;color:#6b625b;font-size:13px">Separate password required (independent of CRM)</p>
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+    <img src="/icon.png" alt="WER1 Stock" class="brand-logo"/>
+    <div>
+      <h2 style="margin:0;color:var(--maroon);font-size:18px">WER1 Group ERP Login</h2>
+      <p style="margin:2px 0 0;color:#6b625b;font-size:12px">Separate password required (independent of CRM)</p>
+    </div>
+  </div>
   <input id="erpPwd" type="password" placeholder="Enter ERP Password"/>
   <button class="btn btn-dark" style="width:100%" onclick="loginErp()">Sign In</button>
   <div id="loginErr" style="color:var(--red);font-size:13px;margin-top:10px"></div>
@@ -247,8 +311,11 @@ def erp_app():
   <div class="hero">
     <div class="hero-top">
       <div class="brand">
-        <h1>Avisha — A Gift of Graceful Living</h1>
-        <p>SHREENATH BHAVANA DEVELOPERS · WER1 Group · Avisha Project ERP</p>
+        <img src="/icon.png" alt="WER1 Stock" class="brand-logo"/>
+        <div>
+          <h1>WER1 Group — Material Stock & Spend</h1>
+          <p>SHREENATH BHAVANA DEVELOPERS · Avisha · Bhoir Colony, Chinchwad</p>
+        </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <button class="btn btn-gold" onclick="loadErp()">Refresh</button>
@@ -443,6 +510,9 @@ async function loadErp(){
   STATE.summary = json.summary || {};
   badge.textContent = 'Live ✓';
   render();
+}
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 loadErp();
 </script>
