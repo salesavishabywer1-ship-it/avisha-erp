@@ -128,6 +128,17 @@ def _append_cache(parsed: dict[str, Any], raw: str) -> None:
         ])
 
 
+def _delete_cache_row(sheet: str, row_index_1based: int) -> bool:
+    rows = ERP_CACHE.get("data", {}).get(sheet)
+    if not isinstance(rows, list) or len(rows) <= 1:
+        return False
+    idx = row_index_1based - 1
+    if 1 <= idx < len(rows):
+        rows.pop(idx)
+        return True
+    return False
+
+
 @app.get("/")
 def root():
     return {"status": "ok", "app": "WER1 Stock", "auth_required": True}
@@ -233,6 +244,21 @@ async def erp_entry(request: Request):
     return {"status": "ok", "sheet": sheet_res}
 
 
+@app.post("/api/erp/delete")
+async def erp_delete(request: Request):
+    if not _is_authed(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    body = await request.json()
+    sheet = str(body.get("sheet") or "").strip()
+    row_index = int(body.get("row_index") or 0)
+    allowed_sheets = {"Material_In", "Material_Out", "Vendor_Payments", "Other_Expenses", "Contractor_Ledger"}
+    if sheet not in allowed_sheets or row_index < 2:
+        return JSONResponse({"status": "error", "message": "Invalid sheet or row_index"}, status_code=400)
+    removed = _delete_cache_row(sheet, row_index)
+    sheet_res = await _post_sheet({"action": "delete_row", "sheet": sheet, "row_index": row_index})
+    return {"status": "ok", "cache_removed": removed, "sheet": sheet_res}
+
+
 @app.post("/api/erp/webhook")
 async def erp_webhook(request: Request):
     secret = request.headers.get("x-erp-secret", "")
@@ -276,10 +302,11 @@ def erp_app():
   .t-mat{background:#e59a1c;color:#1b1817}.t-ven{background:#2563eb}.t-con{background:#0284c7}
   .t-gst{background:#047857}.t-sal{background:#6d28d9}.t-leg{background:#7e22ce}.t-add{background:#d4a038;color:#1b1817}
   .panel{background:var(--card);border-radius:16px;padding:16px;margin-top:14px;border:1px solid var(--border)}
-  .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}
-  .kpi{border-radius:14px;padding:18px;color:#fff}
-  .kpi.total{background:#182436}.kpi.paid{background:#167a58}.kpi.pend{background:#a62639}
-  .kpi small{opacity:.9;display:block;font-size:12px}.kpi strong{font-size:28px;display:block;margin-top:6px}
+  .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:12px}
+  .grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:12px}
+  .kpi{border-radius:14px;padding:16px;color:#fff}
+  .kpi.total{background:#182436}.kpi.paid{background:#167a58}.kpi.pend{background:#a62639}.kpi.adv{background:#2563eb}
+  .kpi small{opacity:.9;display:block;font-size:12px}.kpi strong{font-size:25px;display:block;margin-top:6px}
   .donut-wide{background:#f3efe7;border:1px solid var(--border);border-radius:16px;padding:18px;margin-top:14px;display:flex;flex-direction:column;align-items:center}
   .donut-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin-top:14px}
   .dcard{background:#f3efe7;border:1px solid var(--border);border-radius:16px;padding:16px;display:flex;flex-direction:column;align-items:center}
@@ -291,12 +318,16 @@ def erp_app():
   .dlegend{width:100%;max-width:250px;margin-top:14px;font-size:12px}
   .drow{display:flex;justify-content:space-between;align-items:center;padding:3px 0}
   .dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}
-  table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px;background:#fff;border-radius:10px;overflow:hidden}
-  th,td{padding:9px 10px;border-bottom:1px solid #ece6dc;text-align:left}
+  .tbl-wrap{overflow-x:auto;margin-top:10px}
+  table{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border-radius:10px;overflow:hidden}
+  th,td{padding:9px 10px;border-bottom:1px solid #ece6dc;text-align:left;white-space:nowrap}
   th{background:#faf6ef;color:#4a3f35;position:sticky;top:0}
   .btn{border:0;border-radius:10px;padding:9px 14px;font-weight:700;cursor:pointer}
   .btn-gold{background:var(--gold);color:#1b1817}.btn-dark{background:var(--maroon);color:#fff}
+  .btn-del{background:#fee2e2;color:#991b1b;padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid #fca5a5}
   .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#2d090b;color:#f3d28a;font-size:12px;font-weight:700}
+  .pill-ok{display:inline-block;padding:3px 9px;border-radius:999px;background:#dcfce7;color:#166534;font-size:11px;font-weight:700}
+  .pill-low{display:inline-block;padding:3px 9px;border-radius:999px;background:#fee2e2;color:#991b1b;font-size:11px;font-weight:700}
   .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}
   .modal{background:#fff;border-radius:16px;padding:18px;width:100%;max-width:440px}
   .modal input,.modal select,.modal textarea,.login-box input{width:100%;padding:10px;margin:8px 0 12px;border:1px solid #d6cec0;border-radius:8px}
@@ -385,8 +416,20 @@ def erp_app():
 <script>
 let STATE = { data:{}, summary:{}, tab:'summary' };
 const fmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', {maximumFractionDigits:0});
-const rows = name => (STATE.data[name] || []).slice(1).filter(r => r.some(c => c !== '' && c !== null && c !== undefined));
 const num = v => { const n = Number(v); return isNaN(n) ? 0 : n; };
+const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+
+function rowsWithIdx(name){
+  const arr = STATE.data[name] || [];
+  const out = [];
+  for(let i=1;i<arr.length;i++){
+    const r = arr[i];
+    if(Array.isArray(r) && r.some(c => c !== '' && c !== null && c !== undefined)){
+      out.push({ row_index: i + 1, r });
+    }
+  }
+  return out;
+}
 
 document.querySelectorAll('.tab[data-tab]').forEach(btn => {
   btn.onclick = () => {
@@ -439,60 +482,143 @@ async function submitEntry(){
   loadErp();
 }
 
+async function deleteRow(sheet, rowIndex){
+  if(!confirm('Delete this entry?')) return;
+  const badge = document.getElementById('statusBadge');
+  badge.textContent = 'Deleting...';
+  await fetch('/api/erp/delete', {
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({ sheet, row_index: rowIndex })
+  });
+  await loadErp();
+}
+
 function donutCard(title, centerTag, aLabel, aVal, aColor, bLabel, bVal, bColor, wide=false){
   const total = aVal + bVal;
-  const pct = total > 0 ? Math.round((aVal / total) * 100) : 0;
-  const deg = Math.round((pct / 100) * 360);
+  const rawPct = total > 0 ? (aVal / total) * 100 : 0;
+  const pctText = total === 0 ? '0%' : (rawPct > 0 && rawPct < 1 ? rawPct.toFixed(1) + '%' : Math.round(rawPct) + '%');
+  let deg = 0;
+  if(total > 0 && aVal > 0){
+    const exactDeg = (aVal / total) * 360;
+    deg = bVal > 0 ? Math.max(8, Math.min(352, exactDeg)) : 360;
+  }
   const ringBg = total > 0
     ? `conic-gradient(${aColor} 0deg ${deg}deg, ${bColor} ${deg}deg 360deg)`
-    : `conic-gradient(${bColor} 0deg 360deg)`;
-  const head = title ? `<h4>${title}</h4>` : '';
+    : `conic-gradient(#cbd5e1 0deg 360deg)`;
+  const head = title ? `<h4>${esc(title)}</h4>` : '';
   return `<div class="${wide ? 'donut-wide' : 'dcard'}">
     ${head}
     <div class="ring" style="background:${ringBg}">
-      <div class="ring-in"><b>${pct}%</b><span>${centerTag}</span></div>
+      <div class="ring-in"><b>${pctText}</b><span>${esc(centerTag)}</span></div>
     </div>
     <div class="dlegend">
-      <div class="drow"><span><i class="dot" style="background:${aColor}"></i>${aLabel}</span><strong>${fmt(aVal)}</strong></div>
-      <div class="drow"><span><i class="dot" style="background:${bColor}"></i>${bLabel}</span><strong>${fmt(bVal)}</strong></div>
+      <div class="drow"><span><i class="dot" style="background:${aColor}"></i>${esc(aLabel)}</span><strong>${fmt(aVal)}</strong></div>
+      <div class="drow"><span><i class="dot" style="background:${bColor}"></i>${esc(bLabel)}</span><strong>${fmt(bVal)}</strong></div>
     </div>
   </div>`;
 }
 
-function makeTable(headers, list){
-  if(!list.length) return '<p style="color:#6b625b">No records found.</p>';
-  return `<table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>` +
-    list.map(r=>`<tr>${r.map(c=>`<td>${c ?? ''}</td>`).join('')}</tr>`).join('') + '</tbody></table>';
+function makeTable(headers, rowsData){
+  if(!rowsData.length) return '<p style="color:#6b625b">No records found.</p>';
+  return `<div class="tbl-wrap"><table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>` +
+    rowsData.map(item => {
+      const cells = item.cells.map(c => `<td>${c ?? ''}</td>`).join('');
+      const delBtn = item.deleteMeta
+        ? `<td><button class="btn-del" onclick="deleteRow('${item.deleteMeta.sheet}', ${item.deleteMeta.row_index})">Delete</button></td>`
+        : '';
+      return `<tr>${cells}${delBtn}</tr>`;
+    }).join('') + '</tbody></table></div>';
+}
+
+function buildStockBalance(matInItems, matOutItems){
+  const map = new Map();
+  const keyOf = name => String(name || 'Material').trim().toLowerCase();
+  for(const it of matInItems){
+    const label = String(it.r[1] || 'Material').trim();
+    const k = keyOf(label);
+    const cur = map.get(k) || { name: label, unit: it.r[3] || 'Nos', inQty: 0, outQty: 0 };
+    cur.inQty += num(it.r[2]);
+    if(it.r[3]) cur.unit = it.r[3];
+    map.set(k, cur);
+  }
+  for(const it of matOutItems){
+    const label = String(it.r[1] || 'Material').trim();
+    const k = keyOf(label);
+    const cur = map.get(k) || { name: label, unit: 'Nos', inQty: 0, outQty: 0 };
+    cur.outQty += num(it.r[2]);
+    map.set(k, cur);
+  }
+  return Array.from(map.values()).map(m => {
+    const bal = m.inQty - m.outQty;
+    const isLow = bal <= 0;
+    const statusBadge = isLow
+      ? '<span class="pill-low">Low / Out</span>'
+      : '<span class="pill-ok">OK</span>';
+    return {
+      cells: [esc(m.name), m.inQty, m.outQty, `<strong>${bal}</strong>`, esc(m.unit), statusBadge]
+    };
+  });
+}
+
+function buildPartyLedger(billMap, payMap, mode){
+  const names = new Set([...billMap.keys(), ...payMap.keys()]);
+  const out = [];
+  for(const k of names){
+    const b = billMap.get(k) || { name: k, amt: 0 };
+    const p = payMap.get(k) || { name: k, amt: 0 };
+    const label = b.name || p.name || k;
+    const billed = b.amt;
+    const paid = p.amt;
+    const pending = Math.max(0, billed - paid);
+    const advance = Math.max(0, paid - billed);
+    const status = pending > 0 ? '<span class="pill-low">Pending</span>'
+      : (advance > 0 ? '<span class="pill-ok">Advance</span>' : '<span class="pill-ok">Paid</span>');
+    out.push({
+      cells: [esc(label), fmt(billed), fmt(paid), fmt(pending), fmt(advance), status]
+    });
+  }
+  return out;
 }
 
 function render(){
   const el = document.getElementById('content');
   const title = document.getElementById('viewTitle');
   const sub = document.getElementById('viewSub');
-  const matIn = rows('Material_In'), matOut = rows('Material_Out');
-  const pay = rows('Vendor_Payments'), exp = rows('Other_Expenses'), cont = rows('Contractor_Ledger');
 
-  const matTotal = matIn.reduce((s,r)=>s+num(r[8]),0);
-  const matPaid = pay.reduce((s,r)=>s+num(r[2]),0);
+  const matIn = rowsWithIdx('Material_In');
+  const matOut = rowsWithIdx('Material_Out');
+  const pay = rowsWithIdx('Vendor_Payments');
+  const exp = rowsWithIdx('Other_Expenses');
+  const cont = rowsWithIdx('Contractor_Ledger');
+
+  const matTotal = matIn.reduce((s,x)=>s+num(x.r[8]),0);
+  const matPaid = pay.reduce((s,x)=>s+num(x.r[2]),0);
   const matPend = Math.max(0, matTotal - matPaid);
+  const matAdv = Math.max(0, matPaid - matTotal);
 
-  const contBills = cont.filter(r=>/bill/i.test(String(r[3]))).reduce((s,r)=>s+num(r[4]),0);
-  const contPaid = cont.filter(r=>!/bill/i.test(String(r[3]))).reduce((s,r)=>s+num(r[4]),0);
+  const contBills = cont.filter(x=>/bill/i.test(String(x.r[3]))).reduce((s,x)=>s+num(x.r[4]),0);
+  const contPaid = cont.filter(x=>!/bill/i.test(String(x.r[3]))).reduce((s,x)=>s+num(x.r[4]),0);
   const contPend = Math.max(0, contBills - contPaid);
+  const contAdv = Math.max(0, contPaid - contBills);
 
   const isSales = r => /sale|broker|cp|marketing/i.test(String(r[1])+String(r[2]));
   const isLegal = r => /legal|rera|advocate|stamp/i.test(String(r[1]));
   const splitExp = list => {
-    const paid = list.filter(r=>String(r[7]||'Paid').toLowerCase()==='paid').reduce((s,r)=>s+num(r[5]),0);
-    const pend = list.filter(r=>String(r[7]||'Paid').toLowerCase()!=='paid').reduce((s,r)=>s+num(r[5]),0);
+    const paid = list.filter(x=>String(x.r[7]||'Paid').toLowerCase()==='paid').reduce((s,x)=>s+num(x.r[5]),0);
+    const pend = list.filter(x=>String(x.r[7]||'Paid').toLowerCase()!=='paid').reduce((s,x)=>s+num(x.r[5]),0);
     return [paid, pend];
   };
 
-  const [salesPaid, salesPend] = splitExp(exp.filter(isSales));
-  const [legalPaid, legalPend] = splitExp(exp.filter(isLegal));
-  const [miscPaid, miscPend] = splitExp(exp.filter(r=>!isSales(r)&&!isLegal(r)));
+  const salesItems = exp.filter(x=>isSales(x.r));
+  const legalItems = exp.filter(x=>isLegal(x.r));
+  const miscItems = exp.filter(x=>!isSales(x.r)&&!isLegal(x.r));
 
-  const expTotal = exp.reduce((s,r)=>s+num(r[5]),0);
+  const [salesPaid, salesPend] = splitExp(salesItems);
+  const [legalPaid, legalPend] = splitExp(legalItems);
+  const [miscPaid, miscPend] = splitExp(miscItems);
+
+  const expTotal = exp.reduce((s,x)=>s+num(x.r[5]),0);
   const paidTotal = matPaid + contPaid + salesPaid + legalPaid + miscPaid;
   const totalLogged = STATE.summary.total_logged ?? (matTotal + contBills + expTotal);
   const pendingTotal = Math.max(0, totalLogged - paidTotal);
@@ -500,8 +626,8 @@ function render(){
   if(STATE.tab==='summary'){
     title.textContent='Executive Summary';
     sub.textContent='Overall expense, paid vs pending, and category donuts';
-    const gstSum = matIn.filter(r=>String(r[11]).toLowerCase()==='gst'||num(r[7])>0).reduce((s,r)=>s+num(r[8]),0)
-      + exp.filter(r=>String(r[8]).toLowerCase()==='gst'||num(r[4])>0).reduce((s,r)=>s+num(r[5]),0);
+    const gstSum = matIn.filter(x=>String(x.r[11]).toLowerCase()==='gst'||num(x.r[7])>0).reduce((s,x)=>s+num(x.r[8]),0)
+      + exp.filter(x=>String(x.r[8]).toLowerCase()==='gst'||num(x.r[4])>0).reduce((s,x)=>s+num(x.r[5]),0);
     const nonGstSum = Math.max(0, totalLogged - gstSum);
 
     el.innerHTML = `
@@ -522,32 +648,113 @@ function render(){
       </div>`;
     return;
   }
+
   if(STATE.tab==='materials'){
-    title.textContent='Materials (IN / OUT)'; sub.textContent='Stock inward, outward consumption, and supplier bills';
-    el.innerHTML = '<h3>Stock In</h3>' + makeTable(['Date','Material','Qty','Unit','Rate','Total','Vendor','GST','Notes'], matIn.map(r=>[r[0],r[1],r[2],r[3],r[4],fmt(r[8]),r[9],r[11]||'Non-GST',r[12]]))
-      + '<h3>Stock Out</h3>' + makeTable(['Date','Material','Qty','Work Area','Supervisor','Notes'], matOut);
+    title.textContent='Materials (Stock Balance, IN & OUT)';
+    sub.textContent='Remaining stock with OK / Low alert, plus deletable IN & OUT entries';
+    const stockRows = buildStockBalance(matIn, matOut);
+    el.innerHTML = '<h3>Stock Balance (IN − OUT)</h3>'
+      + makeTable(['Material','Total IN','Total OUT','Balance','Unit','Status'], stockRows)
+      + '<h3>Stock In</h3>'
+      + makeTable(['Date','Material','Qty','Unit','Rate','Total','Vendor','GST','Notes','Action'], matIn.map(x=>({
+          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[8]),esc(x.r[9]),esc(x.r[11]||'Non-GST'),esc(x.r[12])],
+          deleteMeta:{sheet:'Material_In', row_index:x.row_index}
+        })))
+      + '<h3>Stock Out</h3>'
+      + makeTable(['Date','Material','Qty','Work Area','Supervisor','Notes','Action'], matOut.map(x=>({
+          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),esc(x.r[4]),esc(x.r[5])],
+          deleteMeta:{sheet:'Material_Out', row_index:x.row_index}
+        })));
     return;
   }
-  if(STATE.tab==='vendors'){ title.textContent='Vendors'; sub.textContent='Vendor payments & references'; el.innerHTML = makeTable(['Date','Vendor','Amount','Mode','Ref','GST','Notes'], pay); return; }
-  if(STATE.tab==='contractors'){ title.textContent='Contractors'; sub.textContent='Contractor ledger entries'; el.innerHTML = makeTable(['Date','Contractor','Work Area','Type','Amount','Mode','Ref','Notes'], cont); return; }
+
+  if(STATE.tab==='vendors'){
+    title.textContent='Vendors (Billed, Paid, Pending & Advance)';
+    sub.textContent='Vendor-wise payment status and deletable entries';
+    const billMap = new Map(), payMap = new Map();
+    for(const x of matIn){
+      const name = String(x.r[9] || 'Vendor').trim();
+      const k = name.toLowerCase();
+      const cur = billMap.get(k) || {name, amt:0};
+      cur.amt += num(x.r[8]);
+      billMap.set(k, cur);
+    }
+    for(const x of pay){
+      const name = String(x.r[1] || 'Vendor').trim();
+      const k = name.toLowerCase();
+      const cur = payMap.get(k) || {name, amt:0};
+      cur.amt += num(x.r[2]);
+      payMap.set(k, cur);
+    }
+    el.innerHTML = `
+      <div class="grid4">
+        <div class="kpi total"><small>Total Billed</small><strong>${fmt(matTotal)}</strong></div>
+        <div class="kpi paid"><small>Total Paid</small><strong>${fmt(matPaid)}</strong></div>
+        <div class="kpi pend"><small>Pending</small><strong>${fmt(matPend)}</strong></div>
+        <div class="kpi adv"><small>Advance</small><strong>${fmt(matAdv)}</strong></div>
+      </div>`
+      + '<h3>Vendor Ledger Summary</h3>'
+      + makeTable(['Vendor','Billed','Paid','Pending','Advance','Status'], buildPartyLedger(billMap, payMap, 'vendor'))
+      + '<h3>Payment Entries</h3>'
+      + makeTable(['Date','Vendor','Amount','Mode','Ref','GST','Notes','Action'], pay.map(x=>({
+          cells:[esc(x.r[0]),esc(x.r[1]),fmt(x.r[2]),esc(x.r[3]),esc(x.r[4]),esc(x.r[5]),esc(x.r[6])],
+          deleteMeta:{sheet:'Vendor_Payments', row_index:x.row_index}
+        })));
+    return;
+  }
+
+  if(STATE.tab==='contractors'){
+    title.textContent='Contractors (Bills, Advance, Pending & Paid)';
+    sub.textContent='Contractor-wise ledger status and deletable entries';
+    const billMap = new Map(), payMap = new Map();
+    for(const x of cont){
+      const name = String(x.r[1] || 'Contractor').trim();
+      const k = name.toLowerCase();
+      const isBill = /bill/i.test(String(x.r[3]));
+      const targetMap = isBill ? billMap : payMap;
+      const cur = targetMap.get(k) || {name, amt:0};
+      cur.amt += num(x.r[4]);
+      targetMap.set(k, cur);
+    }
+    el.innerHTML = `
+      <div class="grid4">
+        <div class="kpi total"><small>Total Bills</small><strong>${fmt(contBills)}</strong></div>
+        <div class="kpi paid"><small>Paid / Advance</small><strong>${fmt(contPaid)}</strong></div>
+        <div class="kpi pend"><small>Pending</small><strong>${fmt(contPend)}</strong></div>
+        <div class="kpi adv"><small>Advance Excess</small><strong>${fmt(contAdv)}</strong></div>
+      </div>`
+      + '<h3>Contractor Ledger Summary</h3>'
+      + makeTable(['Contractor','Bills','Paid / Advance','Pending','Advance','Status'], buildPartyLedger(billMap, payMap, 'cont'))
+      + '<h3>Ledger Entries</h3>'
+      + makeTable(['Date','Contractor','Work Area','Type','Amount','Mode','Ref','Notes','Action'], cont.map(x=>({
+          cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),esc(x.r[3]),fmt(x.r[4]),esc(x.r[5]),esc(x.r[6]),esc(x.r[7])],
+          deleteMeta:{sheet:'Contractor_Ledger', row_index:x.row_index}
+        })));
+    return;
+  }
+
   if(STATE.tab==='gst'){
     title.textContent='GST vs Non-GST Bills'; sub.textContent='Segregated tax visibility across materials & expenses';
     const list = [
-      ...matIn.map(r=>[r[0],'Material_In',r[1],r[9],r[11]||(num(r[7])>0?'GST':'Non-GST'),fmt(r[7]),fmt(r[8])]),
-      ...exp.map(r=>[r[0],'Expense',r[1],r[6],r[8]||(num(r[4])>0?'GST':'Non-GST'),fmt(r[4]),fmt(r[5])])
+      ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),esc(x.r[11]||(num(x.r[7])>0?'GST':'Non-GST')),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
+      ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
     ];
-    el.innerHTML = makeTable(['Date','Source','Item/Category','Party','GST Type','GST Amt','Total'], list); return;
+    el.innerHTML = makeTable(['Date','Source','Item/Category','Party','GST Type','GST Amt','Total','Action'], list);
+    return;
   }
-  if(STATE.tab==='sales'){
-    title.textContent='Sales'; sub.textContent='Sales & brokerage related expenses';
-    el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(isSales)); return;
-  }
-  if(STATE.tab==='legal'){
-    title.textContent='Legal'; sub.textContent='Legal fees, RERA, agreements, and notes';
-    el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(isLegal)); return;
-  }
-  title.textContent='Miscellaneous'; sub.textContent='Other site & office expenses';
-  el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes'], exp.filter(r=>!isSales(r)&&!isLegal(r)));
+
+  const expTabMap = {
+    sales: ['Sales', 'Sales & brokerage related expenses', salesItems],
+    legal: ['Legal', 'Legal fees, RERA, agreements, and notes', legalItems],
+    misc: ['Miscellaneous', 'Other site & office expenses', miscItems],
+  };
+  const [t, s, items] = expTabMap[STATE.tab];
+  title.textContent = t;
+  sub.textContent = s;
+  el.innerHTML = makeTable(['Date','Category','Description','Total','Party','Status','Notes','Action'], items.map(x=>({
+    cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),esc(x.r[9])],
+    deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}
+  })));
 }
 
 async function loadErp(){
