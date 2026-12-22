@@ -22,7 +22,7 @@ CUSTOM_ICON_PATH = BASE_DIR / "erp-icon.png"
 
 ERP_CACHE: dict[str, Any] = {
     "data": {
-        "Material_In": [["Date", "Material", "Qty", "Unit", "Rate", "Base_Amount", "GST_Pct", "GST_Amount", "Total_Amount", "Supplier_Or_Party", "Bill_No", "GST_Type", "Description"]],
+        "Material_In": [["Date", "Material", "Qty", "Unit", "Rate", "Base_Amount", "GST_Pct", "GST_Amount", "Total_Amount", "Supplier_Or_Party", "Bill_No", "Photo_Link", "GST_Type", "Description"]],
         "Material_Out": [["Date", "Material", "Qty", "Work_Area", "Supervisor", "Description"]],
         "Vendor_Payments": [["Date", "Supplier_Or_Party", "Amount", "Mode", "Ref_No", "GST_Type", "Description"]],
         "Other_Expenses": [["Date", "Category", "Description", "Base_Amount", "GST_Amount", "Total_Amount", "Supplier_Or_Party", "Status", "GST_Type", "Notes"]],
@@ -92,10 +92,11 @@ def _append_cache(parsed: dict[str, Any], raw: str) -> None:
         total = float(parsed.get("total_amount") if parsed.get("total_amount") is not None else round(base + gst_amt, 2))
         gst_type = parsed.get("gst_type") or ("GST" if gst_pct > 0 else "Non-GST")
         desc = parsed.get("description") or raw
+        photo_url = str(parsed.get("photo_url") or parsed.get("bill_no") or "").strip()
         data["Material_In"].append([
             now, parsed.get("material") or "Material", qty, parsed.get("unit") or "Nos",
             rate, base, gst_pct / 100.0, gst_amt, total,
-            parsed.get("supplier_or_party") or "", parsed.get("bill_no") or "",
+            parsed.get("supplier_or_party") or "", photo_url,
             gst_type, desc,
         ])
         if parsed.get("auto_out") and qty > 0:
@@ -472,6 +473,29 @@ const fmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', {maximumFraction
 const num = v => { const n = Number(v); return isNaN(n) ? 0 : n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 
+function pickMatBillUrl(r){
+  if(!Array.isArray(r)) return '';
+  for(const v of [r[11], r[10]]){
+    const s = String(v || '').trim();
+    if(/^https?:\/\//i.test(s)) return s;
+  }
+  return '';
+}
+
+function pickMatGstType(r){
+  if(!Array.isArray(r)) return 'Non-GST';
+  const v12 = String(r[12] || '').trim();
+  if(/^(gst|non-gst)$/i.test(v12)) return v12;
+  const v11 = String(r[11] || '').trim();
+  if(/^(gst|non-gst)$/i.test(v11)) return v11;
+  return num(r[7]) > 0 ? 'GST' : 'Non-GST';
+}
+
+function pickMatNotes(r){
+  if(!Array.isArray(r)) return '';
+  return String(r[13] || r[12] || '');
+}
+
 function billCell(val){
   const s = String(val || '').trim();
   if (/^https?:\/\//i.test(s)) {
@@ -580,7 +604,7 @@ async function submitEntry(){
 
     const billUrl = await uploadBillPhotoIfAny();
 
-    const parsed = { type, unit, gst_type, gst_pct, bill_no: billUrl };
+    const parsed = { type, unit, gst_type, gst_pct, bill_no: billUrl, photo_url: billUrl };
     if(type==='IN'){
       parsed.material = party;
       parsed.qty = val;
@@ -677,7 +701,7 @@ function buildStockBalance(matInItems, matOutItems){
   for(const it of matInItems){
     const label = String(it.r[1] || 'Material').trim();
     const k = normalizeMatKey(label);
-    const metaText = label + ' ' + String(it.r[11] || '') + ' ' + String(it.r[12] || '');
+    const metaText = label + ' ' + pickMatGstType(it.r) + ' ' + pickMatNotes(it.r);
     const isDirectUse = /\b(rmc|ready\s*mix|concrete\s*mix|direct_use|consumed)\b/i.test(metaText);
     const cur = map.get(k) || { name: label, unit: it.r[3] || 'Nos', inQty: 0, outQty: 0, directUseQty: 0 };
     const qty = num(it.r[2]);
@@ -773,7 +797,7 @@ function render(){
   if(STATE.tab==='summary'){
     title.textContent='Executive Summary';
     sub.textContent='Overall expense, paid vs pending, and category donuts';
-    const gstSum = matIn.filter(x=>String(x.r[11]).toLowerCase()==='gst'||num(x.r[7])>0).reduce((s,x)=>s+num(x.r[8]),0)
+    const gstSum = matIn.filter(x=>pickMatGstType(x.r).toLowerCase()==='gst'||num(x.r[7])>0).reduce((s,x)=>s+num(x.r[8]),0)
       + exp.filter(x=>String(x.r[8]).toLowerCase()==='gst'||num(x.r[4])>0).reduce((s,x)=>s+num(x.r[5]),0);
     const nonGstSum = Math.max(0, totalLogged - gstSum);
 
@@ -804,7 +828,7 @@ function render(){
       + makeTable(['Material','Total IN','Total OUT','Balance','Unit','Status'], stockRows)
       + '<h3>Stock In</h3>'
       + makeTable(['Date','Material','Qty','Unit','Rate','Base Amt','GST %','GST Amt','Total','Vendor','Bill','GST','Notes','Action'], matIn.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),billCell(x.r[10]),esc(x.r[11]||'Non-GST'),esc(x.r[12])],
+          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),esc(pickMatNotes(x.r))],
           deleteMeta:{sheet:'Material_In', row_index:x.row_index}
         })))
       + '<h3>Stock Out</h3>'
@@ -888,7 +912,7 @@ function render(){
   if(STATE.tab==='gst'){
     title.textContent='GST vs Non-GST Bills'; sub.textContent='Latest entries first · Base amount, GST %, GST amount, and Total breakdown';
     const list = [
-      ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),billCell(x.r[10]),esc(x.r[11]||(num(x.r[7])>0?'GST':'Non-GST')),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
+      ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
       ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),'-',esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
     ];
     el.innerHTML = makeTable(['Date','Source','Item/Category','Party','Bill','GST Type','Base Amt','GST %','GST Amt','Total','Action'], list);
