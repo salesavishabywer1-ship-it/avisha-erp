@@ -402,9 +402,25 @@ def erp_app():
       <option value="CONT">CONT — Contractor Ledger</option>
     </select>
     <input id="eParty" placeholder="Material / Vendor / Contractor / Category"/>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
       <input id="eQtyOrAmt" type="number" step="any" placeholder="Qty or Amount"/>
-      <input id="eRateOrMode" placeholder="Rate (IN) or Mode (UPI/NEFT)"/>
+      <select id="eUnit">
+        <option value="Nos">Nos</option>
+        <option value="Bags">Bags</option>
+        <option value="Kg">Kg</option>
+        <option value="MT">MT</option>
+        <option value="Brass">Brass</option>
+        <option value="m³">m³</option>
+        <option value="Cum">Cum</option>
+        <option value="RMT">RMT</option>
+        <option value="Sq.Ft">Sq.Ft</option>
+        <option value="Sq.M">Sq.M</option>
+        <option value="Litre">Litre</option>
+        <option value="Box">Box</option>
+        <option value="Bundle">Bundle</option>
+        <option value="Trip">Trip</option>
+      </select>
+      <input id="eRateOrMode" placeholder="Rate (IN) or Mode"/>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <select id="eGst" onchange="document.getElementById('eGstPct').value = this.value==='GST' ? 18 : 0">
@@ -449,7 +465,7 @@ function rowsWithIdx(name){
       out.push({ row_index: i + 1, r });
     }
   }
-  return out;
+  return out.reverse();
 }
 
 document.querySelectorAll('.tab[data-tab]').forEach(btn => {
@@ -489,16 +505,16 @@ async function submitEntry(){
   const type = document.getElementById('eType').value;
   const party = document.getElementById('eParty').value.trim();
   const val = num(document.getElementById('eQtyOrAmt').value);
+  const unit = document.getElementById('eUnit').value || 'Nos';
   const extra = document.getElementById('eRateOrMode').value.trim();
   const gst_type = document.getElementById('eGst').value;
   const gst_pct = gst_type === 'GST' ? num(document.getElementById('eGstPct').value || 18) : 0;
   const description = document.getElementById('eNotes').value.trim();
-  const parsed = { type, gst_type, gst_pct, description };
+  const parsed = { type, unit, gst_type, gst_pct, description };
   if(type==='IN'){
     parsed.material = party;
     parsed.qty = val;
     parsed.rate = num(extra);
-    parsed.unit = 'Nos';
     parsed.base_amount = Math.round(parsed.qty * parsed.rate * 100) / 100;
     parsed.gst_amount = Math.round(parsed.base_amount * (gst_pct / 100) * 100) / 100;
     parsed.total_amount = Math.round((parsed.base_amount + parsed.gst_amount) * 100) / 100;
@@ -513,7 +529,7 @@ async function submitEntry(){
     parsed.entry_type = isFinal ? 'Final Payment' : 'Advance';
   }
   else { parsed.category=party||'Miscellaneous'; parsed.amount=val; parsed.mode=extra||'UPI'; }
-  await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val}`, parsed})});
+  await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit}`, parsed})});
   closeModal();
   loadErp();
 }
@@ -690,7 +706,7 @@ function render(){
 
   if(STATE.tab==='materials'){
     title.textContent='Materials (Stock Balance, IN & OUT)';
-    sub.textContent='Remaining stock with Base / GST % / GST Amt / Total breakdown';
+    sub.textContent='Latest entries first · Base / GST % / GST Amt / Total breakdown';
     const stockRows = buildStockBalance(matIn, matOut);
     el.innerHTML = '<h3>Stock Balance (IN − OUT)</h3>'
       + makeTable(['Material','Total IN','Total OUT','Balance','Unit','Status'], stockRows)
@@ -709,7 +725,7 @@ function render(){
 
   if(STATE.tab==='vendors'){
     title.textContent='Vendors (Billed, Paid, Pending & Advance)';
-    sub.textContent='Vendor-wise payment status and deletable entries';
+    sub.textContent='Latest entries first · Vendor-wise payment status';
     const billMap = new Map(), payMap = new Map();
     for(const x of matIn){
       const name = String(x.r[9] || 'Vendor').trim();
@@ -744,7 +760,7 @@ function render(){
 
   if(STATE.tab==='contractors'){
     title.textContent='Contractors (Bills, Advance, Pending & Paid)';
-    sub.textContent='Contractor-wise ledger status and deletable entries';
+    sub.textContent='Latest entries first · Contractor-wise ledger status';
     const billMap = new Map(), payMap = new Map(), finalSet = new Set();
     for(const x of cont){
       const name = String(x.r[1] || 'Contractor').trim();
@@ -778,7 +794,7 @@ function render(){
   }
 
   if(STATE.tab==='gst'){
-    title.textContent='GST vs Non-GST Bills'; sub.textContent='Base amount, GST %, GST amount, and Total breakdown';
+    title.textContent='GST vs Non-GST Bills'; sub.textContent='Latest entries first · Base amount, GST %, GST amount, and Total breakdown';
     const list = [
       ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),esc(x.r[11]||(num(x.r[7])>0?'GST':'Non-GST')),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
       ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
