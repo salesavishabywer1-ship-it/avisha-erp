@@ -430,6 +430,7 @@ def erp_app():
     </select>
     <input id="eParty" placeholder="Material / Work Area / Category"/>
     <input id="eVendor" placeholder="Vendor / Contractor / Party Name"/>
+    <input id="eIssuedTo" placeholder="Issued To / Contractor (कोणाला दिलंय)" style="display:none"/>
     <label style="font-size:12px;color:#4a3f35;font-weight:700">Bill / Receipt / Cheque Photo (optional)</label>
     <input id="eBillPhoto" type="file" accept="image/*,application/pdf"/>
 
@@ -606,13 +607,35 @@ function toggleInMode(){
   document.getElementById('eRateOrMode').style.display = (isMatIn || isMatOut) ? 'block' : 'none';
   document.getElementById('eGstRow').style.display = (isMatIn || isExp) ? 'grid' : 'none';
 
+  const partyInp = document.getElementById('eParty');
+  const vendorInp = document.getElementById('eVendor');
+  const issuedInp = document.getElementById('eIssuedTo');
+  const areaInp = document.getElementById('eRateOrMode');
   const qtyInp = document.getElementById('eQtyOrAmt');
-  if (isPayOrCont) qtyInp.placeholder = 'Paying Now ₹';
-  else if (isExp) qtyInp.placeholder = 'Expense Amount ₹';
-  else if (isMatOut) qtyInp.placeholder = 'Qty Out';
-  else qtyInp.placeholder = 'Qty In';
 
-  if (isPayOrCont) togglePayRef();
+  issuedInp.style.display = isMatOut ? 'block' : 'none';
+  vendorInp.style.display = isMatOut ? 'none' : 'block';
+
+  if (isMatOut) {
+    partyInp.placeholder = 'Material (e.g. Cement, Steel)';
+    issuedInp.placeholder = 'Issued To / Contractor (कोणाला दिलंय)';
+    areaInp.placeholder = 'Area / Slab / Wing (कुठे वापरलंय)';
+    qtyInp.placeholder = 'Qty Out';
+  } else if (isPayOrCont) {
+    partyInp.placeholder = 'Work / Purpose (optional)';
+    vendorInp.placeholder = 'Vendor / Contractor Name';
+    qtyInp.placeholder = 'Paying Now ₹';
+    togglePayRef();
+  } else if (isExp) {
+    partyInp.placeholder = 'Expense Head / Item';
+    vendorInp.placeholder = 'Party / Broker / Advocate';
+    qtyInp.placeholder = 'Expense Amount ₹';
+  } else {
+    partyInp.placeholder = 'Material (e.g. Cement, RMC)';
+    vendorInp.placeholder = 'Vendor / Supplier Name';
+    areaInp.placeholder = 'Rate (IN)';
+    qtyInp.placeholder = 'Qty In';
+  }
 }
 
 function rowsWithIdx(name){
@@ -688,6 +711,7 @@ async function submitEntry(){
     const inMode = document.getElementById('eInMode').value || 'stock';
     const party = document.getElementById('eParty').value.trim();
     const vendor = document.getElementById('eVendor').value.trim();
+    const issuedTo = document.getElementById('eIssuedTo').value.trim();
     const val = num(document.getElementById('eQtyOrAmt').value);
     const unit = document.getElementById('eUnit').value || 'Nos';
     const extra = document.getElementById('eRateOrMode').value.trim();
@@ -713,9 +737,17 @@ async function submitEntry(){
       }
     }
     else if(type==='OUT'){
+      const area = extra || 'Site';
       parsed.material = party;
       parsed.qty = val;
-      parsed.work_area = extra || 'Site';
+      parsed.work_area = area;
+      parsed.supervisor = issuedTo;
+      const bits = [
+        area ? `Area: ${area}` : '',
+        issuedTo ? `Issued To: ${issuedTo}` : '',
+        description
+      ].filter(Boolean);
+      description = bits.join(' | ');
     }
     else if(type==='PAY' || type==='CONT'){
       const stage = document.getElementById('ePayStage').value;
@@ -759,6 +791,7 @@ async function submitEntry(){
     parsed.description = description;
     await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
     document.getElementById('eVendor').value = '';
+    document.getElementById('eIssuedTo').value = '';
     document.getElementById('eTotalPayable').value = '';
     document.getElementById('eRefOrUpi').value = '';
     document.getElementById('eExpRef').value = '';
@@ -953,14 +986,19 @@ function render(){
       + makeTable(['Material','Total IN','Total OUT','Balance','Unit','Status'], stockRows)
       + '<h3>Stock In</h3>'
       + makeTable(['Date','Material','Qty','Unit','Rate','Base Amt','GST %','GST Amt','Total','Vendor','Bill','GST','Notes','Action'], matIn.map(x=>({
-          cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),esc(pickMatNotes(x.r))],
+          cells:[esc(fmtDateIST(x.r[0])),`<strong>${esc(x.r[1])}</strong>`,x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),esc(pickMatNotes(x.r))],
           deleteMeta:{sheet:'Material_In', row_index:x.row_index}
         })))
       + '<h3>Stock Out</h3>'
-      + makeTable(['Date','Material','Qty','Work Area','Supervisor','Notes','Action'], matOut.map(x=>({
-          cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),x.r[2],esc(x.r[3]),esc(x.r[4]),esc(x.r[5])],
-          deleteMeta:{sheet:'Material_Out', row_index:x.row_index}
-        })));
+      + makeTable(['Date','Material','Qty','Used Area','Issued To','Notes','Action'], matOut.map(x=>{
+          const rawNotes = String(x.r[5] || '');
+          const issued = String(x.r[4] || '').trim() || (rawNotes.match(/Issued To:\s*([^|]+)/i)?.[1]?.trim() || '-');
+          const area = String(x.r[3] || '').trim() || (rawNotes.match(/Area:\s*([^|]+)/i)?.[1]?.trim() || 'Site');
+          return {
+            cells:[esc(fmtDateIST(x.r[0])),`<strong>${esc(x.r[1])}</strong>`,x.r[2],esc(area),esc(issued),esc(rawNotes)],
+            deleteMeta:{sheet:'Material_Out', row_index:x.row_index}
+          };
+        }));
     return;
   }
 
