@@ -720,9 +720,10 @@ async function submitEntry(){
     let description = document.getElementById('eNotes').value.trim();
 
     const billUrl = await uploadBillPhotoIfAny();
-    const parsed = { type, unit, gst_type, gst_pct, bill_no: billUrl, photo_url: billUrl };
+    const baseParsed = { type, unit, gst_type, gst_pct, bill_no: billUrl, photo_url: billUrl };
 
     if(type==='IN'){
+      const parsed = { ...baseParsed };
       parsed.material = party;
       parsed.qty = val;
       parsed.rate = num(extra);
@@ -735,8 +736,11 @@ async function submitEntry(){
       if (inMode === 'use') {
         description = (description ? description + ' ' : '') + '[DIRECT_USE]';
       }
+      parsed.description = description;
+      await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
     }
     else if(type==='OUT'){
+      const parsed = { ...baseParsed };
       const area = extra || 'Site';
       parsed.material = party;
       parsed.qty = val;
@@ -747,29 +751,69 @@ async function submitEntry(){
         issuedTo ? `Issued To: ${issuedTo}` : '',
         description
       ].filter(Boolean);
-      description = bits.join(' | ');
+      parsed.description = bits.join(' | ');
+      await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
     }
     else if(type==='PAY' || type==='CONT'){
       const stage = document.getElementById('ePayStage').value;
       const mode = document.getElementById('ePayMode').value;
       const totalPayable = num(document.getElementById('eTotalPayable').value);
       const refNo = document.getElementById('eRefOrUpi').value.trim();
-      parsed.supplier_or_party = vendor || party;
-      parsed.work_area = party || 'Site';
-      parsed.amount = val;
-      parsed.mode = mode;
-      parsed.ref_no = refNo;
-      parsed.entry_type = stage;
+      const supplierOrParty = vendor || party;
+      const workArea = party || 'Site';
       const noteBits = [
-        `[${stage}]`,
         mode ? `Mode: ${mode}` : '',
         refNo ? `Ref: ${refNo}` : '',
         totalPayable > 0 ? `Total Payable: ₹${totalPayable}` : '',
         billUrl ? `Photo: ${billUrl}` : ''
       ].filter(Boolean);
-      description = [description, noteBits.join(' | ')].filter(Boolean).join(' — ');
+      const baseDesc = [description, noteBits.join(' | ')].filter(Boolean).join(' — ');
+
+      if (type === 'CONT' && stage === 'Bill') {
+        if (totalPayable > 0) {
+          const billParsed = {
+            ...baseParsed,
+            type: 'CONT',
+            supplier_or_party: supplierOrParty,
+            work_area: workArea,
+            amount: totalPayable,
+            mode,
+            ref_no: refNo,
+            entry_type: 'Bill',
+            description: [`[Bill]`, baseDesc].filter(Boolean).join(' — ')
+          };
+          await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`CONT BILL ${supplierOrParty} ${totalPayable}`, parsed: billParsed})});
+        }
+        if (val > 0) {
+          const payParsed = {
+            ...baseParsed,
+            type: 'CONT',
+            supplier_or_party: supplierOrParty,
+            work_area: workArea,
+            amount: val,
+            mode,
+            ref_no: refNo,
+            entry_type: 'Advance',
+            description: [`[Advance / Paying Now]`, baseDesc].filter(Boolean).join(' — ')
+          };
+          await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`CONT PAY ${supplierOrParty} ${val}`, parsed: payParsed})});
+        }
+      } else {
+        const parsed = {
+          ...baseParsed,
+          supplier_or_party: supplierOrParty,
+          work_area: workArea,
+          amount: val,
+          mode,
+          ref_no: refNo,
+          entry_type: stage,
+          description: [`[${stage}]`, baseDesc].filter(Boolean).join(' — ')
+        };
+        await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
+      }
     }
     else {
+      const parsed = { ...baseParsed };
       const bucket = document.getElementById('eExpBucket').value;
       const status = document.getElementById('eExpStatus').value;
       const mode = document.getElementById('eExpMode').value;
@@ -785,11 +829,10 @@ async function submitEntry(){
         refNo ? `Ref: ${refNo}` : '',
         billUrl ? `Photo: ${billUrl}` : ''
       ].filter(Boolean);
-      description = [description, noteBits.join(' | ')].filter(Boolean).join(' — ');
+      parsed.description = [description, noteBits.join(' | ')].filter(Boolean).join(' — ');
+      await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
     }
 
-    parsed.description = description;
-    await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
     document.getElementById('eVendor').value = '';
     document.getElementById('eIssuedTo').value = '';
     document.getElementById('eTotalPayable').value = '';
@@ -926,8 +969,9 @@ function render(){
   const matPend = Math.max(0, matTotal - matPaid);
   const matAdv = Math.max(0, matPaid - matTotal);
 
-  const contBills = cont.filter(x=>/bill/i.test(String(x.r[3]))).reduce((s,x)=>s+num(x.r[4]),0);
-  const contPaid = cont.filter(x=>!/bill/i.test(String(x.r[3]))).reduce((s,x)=>s+num(x.r[4]),0);
+  const isContBill = r => /^bill$/i.test(String(r[3] || '').trim());
+  const contBills = cont.filter(x=>isContBill(x.r)).reduce((s,x)=>s+num(x.r[4]),0);
+  const contPaid = cont.filter(x=>!isContBill(x.r)).reduce((s,x)=>s+num(x.r[4]),0);
   const contPend = Math.max(0, contBills - contPaid);
   const contAdv = Math.max(0, contPaid - contBills);
 
@@ -1046,13 +1090,13 @@ function render(){
       const k = name.toLowerCase();
       const entryType = String(x.r[3] || '');
       const notes = String(x.r[7] || '');
+      const amt = num(x.r[4]);
       if (/\b(final|complete|completed|full|settle|settled|done|closed)\b/i.test(entryType + ' ' + notes)) {
         finalSet.add(k);
       }
-      const isBill = /bill/i.test(entryType);
-      const targetMap = isBill ? billMap : payMap;
+      const targetMap = isContBill(x.r) ? billMap : payMap;
       const cur = targetMap.get(k) || {name, amt:0};
-      cur.amt += num(x.r[4]);
+      cur.amt += amt;
       targetMap.set(k, cur);
     }
     el.innerHTML = `
