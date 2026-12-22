@@ -352,6 +352,11 @@ def erp_app():
   .btn{border:0;border-radius:10px;padding:9px 14px;font-weight:700;cursor:pointer}
   .btn-gold{background:var(--gold);color:#1b1817}.btn-dark{background:var(--maroon);color:#fff}
   .btn-del{background:#fee2e2;color:#991b1b;padding:5px 10px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid #fca5a5}
+  .btn-mini{background:#2d090b;color:#f3d28a;border:0;border-radius:7px;padding:4px 8px;font-size:11px;font-weight:700;cursor:pointer;margin-right:4px}
+  .btn-mini.alt{background:#e0f2fe;color:#0369a1;border:1px solid #7dd3fc}
+  .party-btn{background:none;border:0;padding:0;color:#1b1817;font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+  .hist-row td{background:#faf6ef;padding:10px 12px;white-space:normal}
+  .hist-box{border:1px solid #dfd6c7;border-radius:10px;background:#fff;padding:8px 10px}
   .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#2d090b;color:#f3d28a;font-size:12px;font-weight:700}
   .pill-ok{display:inline-block;padding:3px 9px;border-radius:999px;background:#dcfce7;color:#166534;font-size:11px;font-weight:700}
   .pill-low{display:inline-block;padding:3px 9px;border-radius:999px;background:#fee2e2;color:#991b1b;font-size:11px;font-weight:700}
@@ -416,7 +421,7 @@ def erp_app():
 
 <div class="modal-bg" id="modalBg">
   <div class="modal">
-    <h3 style="margin-top:0">New ERP Entry</h3>
+    <h3 id="modalTitle" style="margin-top:0">New ERP Entry</h3>
     <select id="eType" onchange="toggleInMode()">
       <option value="IN">IN — Material Stock In</option>
       <option value="OUT">OUT — Material Stock Out</option>
@@ -513,7 +518,7 @@ def erp_app():
 </div>
 
 <script>
-let STATE = { data:{}, summary:{}, tab:'summary' };
+let STATE = { data:{}, summary:{}, tab:'summary', openHistKey:'' };
 const fmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', {maximumFractionDigits:0});
 const num = v => { const n = Number(v); return isNaN(n) ? 0 : n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -655,6 +660,7 @@ document.querySelectorAll('.tab[data-tab]').forEach(btn => {
     document.querySelectorAll('.tab[data-tab]').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     STATE.tab = btn.dataset.tab;
+    STATE.openHistKey = '';
     render();
   };
 });
@@ -680,8 +686,54 @@ function showApp(){
   document.getElementById('appView').style.display='block';
 }
 
-function openModal(){ toggleInMode(); document.getElementById('modalBg').style.display='flex'; }
+function openModal(preset){
+  document.getElementById('modalTitle').textContent = (preset && preset.title) || 'New ERP Entry';
+  document.getElementById('eType').value = (preset && preset.type) || 'IN';
+  toggleInMode();
+  document.getElementById('eParty').value = (preset && preset.party) || '';
+  document.getElementById('eVendor').value = (preset && preset.vendor) || '';
+  document.getElementById('eQtyOrAmt').value = '';
+  document.getElementById('eTotalPayable').value = '';
+  document.getElementById('eRefOrUpi').value = '';
+  document.getElementById('eExpRef').value = '';
+  document.getElementById('eNotes').value = '';
+  if (preset && preset.stage) document.getElementById('ePayStage').value = preset.stage;
+  if (preset && preset.bucket) document.getElementById('eExpBucket').value = preset.bucket;
+  if (preset && preset.status) document.getElementById('eExpStatus').value = preset.status;
+  document.getElementById('modalBg').style.display='flex';
+}
 function closeModal(){ document.getElementById('modalBg').style.display='none'; }
+
+function quickPartyEntry(mode, partyName, stageOrBucket){
+  if (mode === 'CONT') {
+    openModal({
+      title: `Contractor Entry — ${partyName}`,
+      type: 'CONT',
+      vendor: partyName,
+      stage: stageOrBucket || 'Bill'
+    });
+  } else if (mode === 'PAY') {
+    openModal({
+      title: `Vendor Payment — ${partyName}`,
+      type: 'PAY',
+      vendor: partyName,
+      stage: stageOrBucket || 'Advance'
+    });
+  } else if (mode === 'EXP') {
+    openModal({
+      title: `Expense Entry — ${partyName}`,
+      type: 'EXP',
+      party: partyName,
+      bucket: stageOrBucket || 'Miscellaneous',
+      status: 'Paid'
+    });
+  }
+}
+
+function toggleHistory(key){
+  STATE.openHistKey = STATE.openHistKey === key ? '' : key;
+  render();
+}
 
 async function uploadBillPhotoIfAny(){
   const inp = document.getElementById('eBillPhoto');
@@ -893,8 +945,33 @@ function makeTable(headers, rowsData){
       const delBtn = item.deleteMeta
         ? `<td><button class="btn-del" onclick="deleteRow('${item.deleteMeta.sheet}', ${item.deleteMeta.row_index})">Delete</button></td>`
         : '';
-      return `<tr>${cells}${delBtn}</tr>`;
+      const mainTr = `<tr>${cells}${delBtn}</tr>`;
+      const histTr = item.historyHtml
+        ? `<tr class="hist-row"><td colspan="${headers.length + (item.deleteMeta ? 1 : 0)}">${item.historyHtml}</td></tr>`
+        : '';
+      return mainTr + histTr;
     }).join('') + '</tbody></table></div>';
+}
+
+function renderHistoryHtml(entries, cols){
+  if (!entries || !entries.length) return '<div class="hist-box" style="color:#6b625b">No history entries found.</div>';
+  const rowsHtml = entries.map(e => `
+    <tr>
+      <td>${esc(fmtDateIST(e.date))}</td>
+      <td>${esc(e.label || '-')}</td>
+      <td>${esc(e.type || '-')}</td>
+      <td><strong>${fmt(e.amount)}</strong></td>
+      <td>${esc(e.mode || '-')}</td>
+      <td>${billCell(e.photo)}</td>
+      <td>${esc(e.notes || '-')}</td>
+      <td><button class="btn-del" onclick="deleteRow('${e.sheet}', ${e.row_index})">Delete</button></td>
+    </tr>`).join('');
+  return `<div class="hist-box">
+    <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:#2d090b">History (${entries.length} entries)</div>
+    <div class="tbl-wrap" style="margin-top:0">
+      <table><thead><tr><th>Date</th><th>Area / Item</th><th>Type</th><th>Amount</th><th>Mode</th><th>Photo</th><th>Notes</th><th>Action</th></tr></thead><tbody>${rowsHtml}</tbody></table>
+    </div>
+  </div>`;
 }
 
 function buildStockBalance(matInItems, matOutItems){
@@ -930,7 +1007,7 @@ function buildStockBalance(matInItems, matOutItems){
   });
 }
 
-function buildPartyLedger(billMap, payMap, finalSet){
+function buildPartyLedger(billMap, payMap, historyMap, finalSet, mode){
   const names = new Set([...billMap.keys(), ...payMap.keys()]);
   const out = [];
   for(const k of names){
@@ -946,8 +1023,25 @@ function buildPartyLedger(billMap, payMap, finalSet){
       ? '<span class="pill-ok">Paid / Completed</span>'
       : (pending > 0 ? '<span class="pill-low">Pending</span>'
         : (advance > 0 ? '<span class="pill-ok">Advance</span>' : '<span class="pill-ok">Paid</span>'));
+
+    const histKey = `${mode}:${k}`;
+    const safeName = esc(label).replace(/'/g, "\\'");
+    const addStage = mode === 'CONT' ? 'Bill' : 'Advance';
+    const actionsHtml = mode === 'EXP'
+      ? `<button class="btn-mini" onclick="quickPartyEntry('EXP','${safeName}','${esc(STATE.tab === 'sales' ? 'Sales' : STATE.tab === 'legal' ? 'Legal' : 'Miscellaneous')}')">+ Entry</button>`
+      : `<button class="btn-mini" onclick="quickPartyEntry('${mode}','${safeName}','${addStage}')">+ ${mode === 'CONT' ? 'Bill / Pay' : 'Pay'}</button>`
+        + `<button class="btn-mini alt" onclick="toggleHistory('${histKey}')">${STATE.openHistKey === histKey ? 'Hide' : 'History'}</button>`;
+
+    const historyHtml = STATE.openHistKey === histKey
+      ? renderHistoryHtml(historyMap.get(k) || [])
+      : '';
+
     out.push({
-      cells: [esc(label), fmt(billed), fmt(paid), fmt(pending), fmt(advance), status]
+      cells: [
+        `<button class="party-btn" onclick="toggleHistory('${histKey}')">${esc(label)}</button>`,
+        fmt(billed), fmt(paid), fmt(pending), fmt(advance), status, actionsHtml
+      ],
+      historyHtml
     });
   }
   return out;
@@ -1048,14 +1142,16 @@ function render(){
 
   if(STATE.tab==='vendors'){
     title.textContent='Vendors (Billed, Paid, Pending & Advance)';
-    sub.textContent='Latest entries first · IST (UTC+5:30) · Vendor-wise payment status';
-    const billMap = new Map(), payMap = new Map();
+    sub.textContent='Click vendor name or History to expand entries below · Quick + Pay button per vendor';
+    const billMap = new Map(), payMap = new Map(), histMap = new Map();
+    const pushHist = (k, rec) => { const arr = histMap.get(k) || []; arr.push(rec); histMap.set(k, arr); };
     for(const x of matIn){
       const name = String(x.r[9] || 'Vendor').trim();
       const k = name.toLowerCase();
       const cur = billMap.get(k) || {name, amt:0};
       cur.amt += num(x.r[8]);
       billMap.set(k, cur);
+      pushHist(k, { date:x.r[0], label:x.r[1], type:'Bill (IN)', amount:num(x.r[8]), mode:pickMatGstType(x.r), photo:pickMatBillUrl(x.r), notes:pickMatNotes(x.r), sheet:'Material_In', row_index:x.row_index });
     }
     for(const x of pay){
       const name = String(x.r[1] || 'Vendor').trim();
@@ -1063,6 +1159,7 @@ function render(){
       const cur = payMap.get(k) || {name, amt:0};
       cur.amt += num(x.r[2]);
       payMap.set(k, cur);
+      pushHist(k, { date:x.r[0], label:'Payment', type:x.r[3]||'Paid', amount:num(x.r[2]), mode:x.r[3], photo:x.r[6], notes:x.r[6], sheet:'Vendor_Payments', row_index:x.row_index });
     }
     el.innerHTML = `
       <div class="grid4">
@@ -1072,7 +1169,7 @@ function render(){
         <div class="kpi adv"><small>Advance</small><strong>${fmt(matAdv)}</strong></div>
       </div>`
       + '<h3>Vendor Ledger Summary</h3>'
-      + makeTable(['Vendor','Billed','Paid','Pending','Advance','Status'], buildPartyLedger(billMap, payMap))
+      + makeTable(['Vendor','Billed','Paid','Pending','Advance','Status','Actions'], buildPartyLedger(billMap, payMap, histMap, null, 'PAY'))
       + '<h3>Payment Entries</h3>'
       + makeTable(['Date','Vendor','Amount','Mode','Ref','Photo','GST','Notes','Action'], pay.map(x=>({
           cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),fmt(x.r[2]),esc(x.r[3]),esc(x.r[4]),billCell(x.r[6]),esc(x.r[5]),esc(x.r[6])],
@@ -1083,8 +1180,9 @@ function render(){
 
   if(STATE.tab==='contractors'){
     title.textContent='Contractors (Bills, Advance, Pending & Paid)';
-    sub.textContent='Latest entries first · IST (UTC+5:30) · Contractor-wise ledger status';
-    const billMap = new Map(), payMap = new Map(), finalSet = new Set();
+    sub.textContent='Click contractor name or History to expand entries below · Quick + Bill / Pay per contractor';
+    const billMap = new Map(), payMap = new Map(), finalSet = new Set(), histMap = new Map();
+    const pushHist = (k, rec) => { const arr = histMap.get(k) || []; arr.push(rec); histMap.set(k, arr); };
     for(const x of cont){
       const name = String(x.r[1] || 'Contractor').trim();
       const k = name.toLowerCase();
@@ -1098,6 +1196,7 @@ function render(){
       const cur = targetMap.get(k) || {name, amt:0};
       cur.amt += amt;
       targetMap.set(k, cur);
+      pushHist(k, { date:x.r[0], label:x.r[2], type:entryType, amount:amt, mode:x.r[5], photo:x.r[7], notes, sheet:'Contractor_Ledger', row_index:x.row_index });
     }
     el.innerHTML = `
       <div class="grid4">
@@ -1107,7 +1206,7 @@ function render(){
         <div class="kpi adv"><small>Advance Excess</small><strong>${fmt(contAdv)}</strong></div>
       </div>`
       + '<h3>Contractor Ledger Summary</h3>'
-      + makeTable(['Contractor','Bills','Paid / Advance','Pending','Advance','Status'], buildPartyLedger(billMap, payMap, finalSet))
+      + makeTable(['Contractor','Bills','Paid / Advance','Pending','Advance','Status','Actions'], buildPartyLedger(billMap, payMap, histMap, finalSet, 'CONT'))
       + '<h3>Ledger Entries</h3>'
       + makeTable(['Date','Contractor','Work Area','Type','Amount','Mode','Ref','Photo','Notes','Action'], cont.map(x=>({
           cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),esc(x.r[2]),esc(x.r[3]),fmt(x.r[4]),esc(x.r[5]),esc(x.r[6]),billCell(x.r[7]),esc(x.r[7])],
@@ -1127,17 +1226,51 @@ function render(){
   }
 
   const expTabMap = {
-    sales: ['Sales', 'Sales & brokerage related expenses', salesItems],
-    legal: ['Legal', 'Legal fees, RERA, agreements, and notes', legalItems],
-    misc: ['Miscellaneous', 'Other site & office expenses', miscItems],
+    sales: ['Sales', 'Sales & brokerage related expenses', salesItems, 'Sales'],
+    legal: ['Legal', 'Legal fees, RERA, agreements, and notes', legalItems, 'Legal'],
+    misc: ['Miscellaneous', 'Other site & office expenses', miscItems, 'Miscellaneous'],
   };
-  const [t, s, items] = expTabMap[STATE.tab];
+  const [t, s, items, bucketName] = expTabMap[STATE.tab];
   title.textContent = t;
   sub.textContent = s + ' · IST (UTC+5:30)';
-  el.innerHTML = makeTable(['Date','Category','Description','Base Amt','GST Amt','Total','Party','Status','Photo','Notes','Action'], items.map(x=>({
-    cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),esc(x.r[2]),fmt(x.r[3]),fmt(x.r[4]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),billCell(x.r[9]),esc(x.r[9])],
-    deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}
-  })));
+
+  const expTotalTab = items.reduce((sum,x)=>sum+num(x.r[5]),0);
+  const expPaidTab = items.filter(x=>String(x.r[7]||'Paid').toLowerCase()==='paid').reduce((sum,x)=>sum+num(x.r[5]),0);
+  const expPendTab = Math.max(0, expTotalTab - expPaidTab);
+
+  const billMap = new Map(), payMap = new Map(), histMap = new Map();
+  for(const x of items){
+    const party = String(x.r[6] || x.r[1] || bucketName).trim();
+    const k = party.toLowerCase();
+    const amt = num(x.r[5]);
+    const isPaid = String(x.r[7]||'Paid').toLowerCase() === 'paid';
+    const bCur = billMap.get(k) || {name:party, amt:0};
+    bCur.amt += amt;
+    billMap.set(k, bCur);
+    if (isPaid) {
+      const pCur = payMap.get(k) || {name:party, amt:0};
+      pCur.amt += amt;
+      payMap.set(k, pCur);
+    }
+    const hArr = histMap.get(k) || [];
+    hArr.push({ date:x.r[0], label:x.r[1], type:x.r[7]||'Paid', amount:amt, mode:x.r[8]||'Non-GST', photo:x.r[9], notes:x.r[2], sheet:'Other_Expenses', row_index:x.row_index });
+    histMap.set(k, hArr);
+  }
+
+  el.innerHTML = `
+    <div class="grid4">
+      <div class="kpi total"><small>Total ${t}</small><strong>${fmt(expTotalTab)}</strong></div>
+      <div class="kpi paid"><small>Paid</small><strong>${fmt(expPaidTab)}</strong></div>
+      <div class="kpi pend"><small>Pending</small><strong>${fmt(expPendTab)}</strong></div>
+      <div class="kpi adv"><small>Advance Excess</small><strong>₹0</strong></div>
+    </div>`
+    + `<h3>${t} Ledger Summary</h3>`
+    + makeTable(['Party / Head','Total','Paid','Pending','Advance','Status','Actions'], buildPartyLedger(billMap, payMap, histMap, null, 'EXP'))
+    + `<h3>${t} Entries</h3>`
+    + makeTable(['Date','Category','Description','Base Amt','GST Amt','Total','Party','Status','Photo','Notes','Action'], items.map(x=>({
+        cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),esc(x.r[2]),fmt(x.r[3]),fmt(x.r[4]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),billCell(x.r[9]),esc(x.r[9])],
+        deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}
+      })));
 }
 
 async function loadErp(){
