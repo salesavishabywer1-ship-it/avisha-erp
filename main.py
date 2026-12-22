@@ -71,7 +71,7 @@ async def _post_sheet(payload: dict[str, Any]) -> dict[str, Any]:
     if not ERP_SHEET_WEBHOOK_URL:
         return {"status": "skipped", "reason": "ERP_SHEET_WEBHOOK_URL not set"}
     try:
-        async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
             resp = await client.post(ERP_SHEET_WEBHOOK_URL, json=payload)
             return resp.json()
     except Exception as exc:
@@ -91,12 +91,19 @@ def _append_cache(parsed: dict[str, Any], raw: str) -> None:
         gst_amt = float(parsed.get("gst_amount") if parsed.get("gst_amount") is not None else round(base * (gst_pct / 100.0), 2))
         total = float(parsed.get("total_amount") if parsed.get("total_amount") is not None else round(base + gst_amt, 2))
         gst_type = parsed.get("gst_type") or ("GST" if gst_pct > 0 else "Non-GST")
+        desc = parsed.get("description") or raw
         data["Material_In"].append([
             now, parsed.get("material") or "Material", qty, parsed.get("unit") or "Nos",
             rate, base, gst_pct / 100.0, gst_amt, total,
             parsed.get("supplier_or_party") or "", parsed.get("bill_no") or "",
-            gst_type, parsed.get("description") or raw,
+            gst_type, desc,
         ])
+        if parsed.get("auto_out") and qty > 0:
+            data["Material_Out"].append([
+                now, parsed.get("material") or "Material", qty,
+                parsed.get("work_area") or "Site", "Auto",
+                f"Direct Use / Consumed ({desc})",
+            ])
     elif etype == "OUT":
         data["Material_Out"].append([
             now, parsed.get("material") or "Material", float(parsed.get("qty") or 0),
@@ -236,6 +243,20 @@ async def erp_data(request: Request):
     return {"status": "ok", "data": ERP_CACHE["data"], "summary": ERP_CACHE["summary"]}
 
 
+@app.post("/api/erp/upload-bill")
+async def erp_upload_bill(request: Request):
+    if not _is_authed(request):
+        return JSONResponse({"error": "unauthorized"}, status_code=401)
+    body = await request.json()
+    res = await _post_sheet({
+        "action": "upload_bill",
+        "file_name": body.get("file_name") or "bill.jpg",
+        "mime_type": body.get("mime_type") or "image/jpeg",
+        "base64": body.get("base64") or "",
+    })
+    return JSONResponse(res)
+
+
 @app.post("/api/erp/entry")
 async def erp_entry(request: Request):
     if not _is_authed(request):
@@ -336,6 +357,7 @@ def erp_app():
   .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}
   .modal{background:#fff;border-radius:16px;padding:18px;width:100%;max-width:440px}
   .modal input,.modal select,.modal textarea,.login-box input{width:100%;padding:10px;margin:8px 0 12px;border:1px solid #d6cec0;border-radius:8px}
+  a.bill-link{color:#1d4ed8;font-weight:700;text-decoration:none}
 </style>
 </head>
 <body>
@@ -394,15 +416,21 @@ def erp_app():
 <div class="modal-bg" id="modalBg">
   <div class="modal">
     <h3 style="margin-top:0">New ERP Entry</h3>
-    <select id="eType">
+    <select id="eType" onchange="toggleInMode()">
       <option value="IN">IN — Material Stock In</option>
       <option value="OUT">OUT — Material Stock Out</option>
       <option value="PAY">PAY — Vendor Payment</option>
       <option value="EXP">EXP — Expense (Legal / Misc / Sales)</option>
       <option value="CONT">CONT — Contractor Ledger</option>
     </select>
+    <select id="eInMode">
+      <option value="stock">Stock (Keep in Inventory)</option>
+      <option value="use">Direct Use (Consumed — Balance 0)</option>
+    </select>
     <input id="eParty" placeholder="Material / Vendor / Contractor / Category"/>
     <input id="eVendor" placeholder="Vendor / Party Name (for IN / EXP, e.g. Sharma Traders)"/>
+    <label style="font-size:12px;color:#4a3f35;font-weight:700">Bill Photo / PDF (optional)</label>
+    <input id="eBillPhoto" type="file" accept="image/*,application/pdf"/>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
       <input id="eQtyOrAmt" type="number" step="any" placeholder="Qty or Amount"/>
       <select id="eUnit">
@@ -433,7 +461,7 @@ def erp_app():
     <textarea id="eNotes" rows="2" placeholder="Description / Notes (use 'full payment' or 'completed' for final contractor payment)"></textarea>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button class="btn" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-dark" onclick="submitEntry()">Save</button>
+      <button class="btn btn-dark" id="saveBtn" onclick="submitEntry()">Save</button>
     </div>
   </div>
 </div>
@@ -443,6 +471,14 @@ let STATE = { data:{}, summary:{}, tab:'summary' };
 const fmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', {maximumFractionDigits:0});
 const num = v => { const n = Number(v); return isNaN(n) ? 0 : n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+
+function billCell(val){
+  const s = String(val || '').trim();
+  if (/^https?:\/\//i.test(s)) {
+    return `<a class="bill-link" href="${esc(s)}" target="_blank" rel="noopener">View Bill</a>`;
+  }
+  return esc(s);
+}
 
 function normalizeMatKey(name){
   const s = String(name || 'material').trim().toLowerCase();
@@ -455,6 +491,11 @@ function fmtGstPct(val){
   if (n <= 0) return '0%';
   const pct = n <= 1 ? n * 100 : n;
   return (Math.round(pct * 10) / 10) + '%';
+}
+
+function toggleInMode(){
+  const t = document.getElementById('eType').value;
+  document.getElementById('eInMode').style.display = t === 'IN' ? 'block' : 'none';
 }
 
 function rowsWithIdx(name){
@@ -499,48 +540,86 @@ function showApp(){
   document.getElementById('appView').style.display='block';
 }
 
-function openModal(){ document.getElementById('modalBg').style.display='flex'; }
+function openModal(){ toggleInMode(); document.getElementById('modalBg').style.display='flex'; }
 function closeModal(){ document.getElementById('modalBg').style.display='none'; }
 
+async function uploadBillPhotoIfAny(){
+  const inp = document.getElementById('eBillPhoto');
+  const file = inp && inp.files && inp.files[0];
+  if(!file) return '';
+  const base64 = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+  const res = await fetch('/api/erp/upload-bill', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ file_name: file.name, mime_type: file.type || 'image/jpeg', base64 })
+  });
+  const data = await res.json();
+  return data.url || '';
+}
+
 async function submitEntry(){
-  const type = document.getElementById('eType').value;
-  const party = document.getElementById('eParty').value.trim();
-  const vendor = document.getElementById('eVendor').value.trim();
-  const val = num(document.getElementById('eQtyOrAmt').value);
-  const unit = document.getElementById('eUnit').value || 'Nos';
-  const extra = document.getElementById('eRateOrMode').value.trim();
-  const gst_type = document.getElementById('eGst').value;
-  const gst_pct = gst_type === 'GST' ? num(document.getElementById('eGstPct').value || 18) : 0;
-  const description = document.getElementById('eNotes').value.trim();
-  const parsed = { type, unit, gst_type, gst_pct, description };
-  if(type==='IN'){
-    parsed.material = party;
-    parsed.qty = val;
-    parsed.rate = num(extra);
-    parsed.base_amount = Math.round(parsed.qty * parsed.rate * 100) / 100;
-    parsed.gst_amount = Math.round(parsed.base_amount * (gst_pct / 100) * 100) / 100;
-    parsed.total_amount = Math.round((parsed.base_amount + parsed.gst_amount) * 100) / 100;
-    parsed.supplier_or_party = vendor;
+  const saveBtn = document.getElementById('saveBtn');
+  saveBtn.disabled = true;
+  saveBtn.textContent = 'Saving...';
+  try {
+    const type = document.getElementById('eType').value;
+    const inMode = document.getElementById('eInMode').value || 'stock';
+    const party = document.getElementById('eParty').value.trim();
+    const vendor = document.getElementById('eVendor').value.trim();
+    const val = num(document.getElementById('eQtyOrAmt').value);
+    const unit = document.getElementById('eUnit').value || 'Nos';
+    const extra = document.getElementById('eRateOrMode').value.trim();
+    const gst_type = document.getElementById('eGst').value;
+    const gst_pct = gst_type === 'GST' ? num(document.getElementById('eGstPct').value || 18) : 0;
+    let description = document.getElementById('eNotes').value.trim();
+
+    const billUrl = await uploadBillPhotoIfAny();
+
+    const parsed = { type, unit, gst_type, gst_pct, bill_no: billUrl };
+    if(type==='IN'){
+      parsed.material = party;
+      parsed.qty = val;
+      parsed.rate = num(extra);
+      parsed.base_amount = Math.round(parsed.qty * parsed.rate * 100) / 100;
+      parsed.gst_amount = Math.round(parsed.base_amount * (gst_pct / 100) * 100) / 100;
+      parsed.total_amount = Math.round((parsed.base_amount + parsed.gst_amount) * 100) / 100;
+      parsed.supplier_or_party = vendor;
+      parsed.stock_mode = inMode;
+      parsed.auto_out = inMode === 'use';
+      if (inMode === 'use') {
+        description = (description ? description + ' ' : '') + '[DIRECT_USE]';
+      }
+    }
+    else if(type==='OUT'){ parsed.material=party; parsed.qty=val; parsed.work_area=extra||'Site'; }
+    else if(type==='PAY'){ parsed.supplier_or_party=vendor||party; parsed.amount=val; parsed.mode=extra||'UPI'; }
+    else if(type==='CONT'){
+      const isFinal = /\b(final|complete|completed|full|settle|settled|done|closed)\b/i.test(description);
+      parsed.supplier_or_party = vendor||party;
+      parsed.amount = val;
+      parsed.mode = extra || 'UPI';
+      parsed.entry_type = isFinal ? 'Final Payment' : 'Advance';
+    }
+    else {
+      parsed.category = party || 'Miscellaneous';
+      parsed.amount = val;
+      parsed.mode = extra || 'UPI';
+      parsed.supplier_or_party = vendor;
+    }
+    parsed.description = description;
+    await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
+    document.getElementById('eVendor').value = '';
+    document.getElementById('eBillPhoto').value = '';
+    closeModal();
+    await loadErp();
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = 'Save';
   }
-  else if(type==='OUT'){ parsed.material=party; parsed.qty=val; parsed.work_area=extra||'Site'; }
-  else if(type==='PAY'){ parsed.supplier_or_party=vendor||party; parsed.amount=val; parsed.mode=extra||'UPI'; }
-  else if(type==='CONT'){
-    const isFinal = /\b(final|complete|completed|full|settle|settled|done|closed)\b/i.test(description);
-    parsed.supplier_or_party = vendor||party;
-    parsed.amount = val;
-    parsed.mode = extra || 'UPI';
-    parsed.entry_type = isFinal ? 'Final Payment' : 'Advance';
-  }
-  else {
-    parsed.category = party || 'Miscellaneous';
-    parsed.amount = val;
-    parsed.mode = extra || 'UPI';
-    parsed.supplier_or_party = vendor;
-  }
-  await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
-  document.getElementById('eVendor').value = '';
-  closeModal();
-  loadErp();
 }
 
 async function deleteRow(sheet, rowIndex){
@@ -598,25 +677,27 @@ function buildStockBalance(matInItems, matOutItems){
   for(const it of matInItems){
     const label = String(it.r[1] || 'Material').trim();
     const k = normalizeMatKey(label);
-    const isRmc = /\b(rmc|ready\s*mix|concrete\s*mix)\b/i.test(label + ' ' + String(it.r[12] || ''));
-    const cur = map.get(k) || { name: label, unit: it.r[3] || 'Nos', inQty: 0, outQty: 0, isRmc: false };
-    cur.inQty += num(it.r[2]);
+    const metaText = label + ' ' + String(it.r[11] || '') + ' ' + String(it.r[12] || '');
+    const isDirectUse = /\b(rmc|ready\s*mix|concrete\s*mix|direct_use|consumed)\b/i.test(metaText);
+    const cur = map.get(k) || { name: label, unit: it.r[3] || 'Nos', inQty: 0, outQty: 0, directUseQty: 0 };
+    const qty = num(it.r[2]);
+    cur.inQty += qty;
+    if (isDirectUse) cur.directUseQty += qty;
     if(it.r[3]) cur.unit = it.r[3];
-    if(isRmc) cur.isRmc = true;
     map.set(k, cur);
   }
   for(const it of matOutItems){
     const label = String(it.r[1] || 'Material').trim();
     const k = normalizeMatKey(label);
-    const cur = map.get(k) || { name: label, unit: 'Nos', inQty: 0, outQty: 0, isRmc: false };
+    const cur = map.get(k) || { name: label, unit: 'Nos', inQty: 0, outQty: 0, directUseQty: 0 };
     cur.outQty += num(it.r[2]);
     map.set(k, cur);
   }
   return Array.from(map.values()).map(m => {
-    const effOut = m.isRmc ? m.inQty : m.outQty;
-    const bal = m.isRmc ? 0 : (m.inQty - m.outQty);
-    const statusBadge = m.isRmc
-      ? '<span class="pill-ok">Consumed (RMC)</span>'
+    const effOut = Math.max(m.outQty, m.directUseQty);
+    const bal = Math.max(0, m.inQty - effOut);
+    const statusBadge = m.directUseQty >= m.inQty && m.inQty > 0
+      ? '<span class="pill-ok">Consumed</span>'
       : (bal <= 0 ? '<span class="pill-low">Low / Out</span>' : '<span class="pill-ok">OK</span>');
     return {
       cells: [esc(m.name), m.inQty, effOut, `<strong>${bal}</strong>`, esc(m.unit), statusBadge]
@@ -722,8 +803,8 @@ function render(){
     el.innerHTML = '<h3>Stock Balance (IN − OUT)</h3>'
       + makeTable(['Material','Total IN','Total OUT','Balance','Unit','Status'], stockRows)
       + '<h3>Stock In</h3>'
-      + makeTable(['Date','Material','Qty','Unit','Rate','Base Amt','GST %','GST Amt','Total','Vendor','GST','Notes','Action'], matIn.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),esc(x.r[11]||'Non-GST'),esc(x.r[12])],
+      + makeTable(['Date','Material','Qty','Unit','Rate','Base Amt','GST %','GST Amt','Total','Vendor','Bill','GST','Notes','Action'], matIn.map(x=>({
+          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),billCell(x.r[10]),esc(x.r[11]||'Non-GST'),esc(x.r[12])],
           deleteMeta:{sheet:'Material_In', row_index:x.row_index}
         })))
       + '<h3>Stock Out</h3>'
@@ -807,10 +888,10 @@ function render(){
   if(STATE.tab==='gst'){
     title.textContent='GST vs Non-GST Bills'; sub.textContent='Latest entries first · Base amount, GST %, GST amount, and Total breakdown';
     const list = [
-      ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),esc(x.r[11]||(num(x.r[7])>0?'GST':'Non-GST')),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
-      ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
+      ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),billCell(x.r[10]),esc(x.r[11]||(num(x.r[7])>0?'GST':'Non-GST')),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
+      ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),'-',esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
     ];
-    el.innerHTML = makeTable(['Date','Source','Item/Category','Party','GST Type','Base Amt','GST %','GST Amt','Total','Action'], list);
+    el.innerHTML = makeTable(['Date','Source','Item/Category','Party','Bill','GST Type','Base Amt','GST %','GST Amt','Total','Action'], list);
     return;
   }
 
