@@ -79,7 +79,7 @@ async def _post_sheet(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _append_cache(parsed: dict[str, Any], raw: str) -> None:
-    now = datetime.utcnow().isoformat()
+    now = datetime.utcnow().isoformat() + "Z"
     etype = str(parsed.get("type", "")).upper().strip()
     data = ERP_CACHE["data"]
 
@@ -517,6 +517,22 @@ const fmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', {maximumFraction
 const num = v => { const n = Number(v); return isNaN(n) ? 0 : n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 
+function fmtDateIST(val){
+  const s = String(val || '').trim();
+  if (!s) return '';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s;
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true
+  });
+}
+
 function extractUrl(text){
   const m = String(text || '').match(/https?:\/\/\S+/i);
   return m ? m[0] : '';
@@ -931,18 +947,18 @@ function render(){
 
   if(STATE.tab==='materials'){
     title.textContent='Materials (Stock Balance, IN & OUT)';
-    sub.textContent='Latest entries first · Base / GST % / GST Amt / Total breakdown';
+    sub.textContent='Latest entries first · IST (UTC+5:30) · Base / GST % / GST Amt / Total breakdown';
     const stockRows = buildStockBalance(matIn, matOut);
     el.innerHTML = '<h3>Stock Balance (IN − OUT)</h3>'
       + makeTable(['Material','Total IN','Total OUT','Balance','Unit','Status'], stockRows)
       + '<h3>Stock In</h3>'
       + makeTable(['Date','Material','Qty','Unit','Rate','Base Amt','GST %','GST Amt','Total','Vendor','Bill','GST','Notes','Action'], matIn.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),esc(pickMatNotes(x.r))],
+          cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),x.r[2],esc(x.r[3]),x.r[4],fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),esc(pickMatNotes(x.r))],
           deleteMeta:{sheet:'Material_In', row_index:x.row_index}
         })))
       + '<h3>Stock Out</h3>'
       + makeTable(['Date','Material','Qty','Work Area','Supervisor','Notes','Action'], matOut.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),x.r[2],esc(x.r[3]),esc(x.r[4]),esc(x.r[5])],
+          cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),x.r[2],esc(x.r[3]),esc(x.r[4]),esc(x.r[5])],
           deleteMeta:{sheet:'Material_Out', row_index:x.row_index}
         })));
     return;
@@ -950,7 +966,7 @@ function render(){
 
   if(STATE.tab==='vendors'){
     title.textContent='Vendors (Billed, Paid, Pending & Advance)';
-    sub.textContent='Latest entries first · Vendor-wise payment status';
+    sub.textContent='Latest entries first · IST (UTC+5:30) · Vendor-wise payment status';
     const billMap = new Map(), payMap = new Map();
     for(const x of matIn){
       const name = String(x.r[9] || 'Vendor').trim();
@@ -977,7 +993,7 @@ function render(){
       + makeTable(['Vendor','Billed','Paid','Pending','Advance','Status'], buildPartyLedger(billMap, payMap))
       + '<h3>Payment Entries</h3>'
       + makeTable(['Date','Vendor','Amount','Mode','Ref','Photo','GST','Notes','Action'], pay.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),fmt(x.r[2]),esc(x.r[3]),esc(x.r[4]),billCell(x.r[6]),esc(x.r[5]),esc(x.r[6])],
+          cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),fmt(x.r[2]),esc(x.r[3]),esc(x.r[4]),billCell(x.r[6]),esc(x.r[5]),esc(x.r[6])],
           deleteMeta:{sheet:'Vendor_Payments', row_index:x.row_index}
         })));
     return;
@@ -985,7 +1001,7 @@ function render(){
 
   if(STATE.tab==='contractors'){
     title.textContent='Contractors (Bills, Advance, Pending & Paid)';
-    sub.textContent='Latest entries first · Contractor-wise ledger status';
+    sub.textContent='Latest entries first · IST (UTC+5:30) · Contractor-wise ledger status';
     const billMap = new Map(), payMap = new Map(), finalSet = new Set();
     for(const x of cont){
       const name = String(x.r[1] || 'Contractor').trim();
@@ -1012,17 +1028,17 @@ function render(){
       + makeTable(['Contractor','Bills','Paid / Advance','Pending','Advance','Status'], buildPartyLedger(billMap, payMap, finalSet))
       + '<h3>Ledger Entries</h3>'
       + makeTable(['Date','Contractor','Work Area','Type','Amount','Mode','Ref','Photo','Notes','Action'], cont.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),esc(x.r[3]),fmt(x.r[4]),esc(x.r[5]),esc(x.r[6]),billCell(x.r[7]),esc(x.r[7])],
+          cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),esc(x.r[2]),esc(x.r[3]),fmt(x.r[4]),esc(x.r[5]),esc(x.r[6]),billCell(x.r[7]),esc(x.r[7])],
           deleteMeta:{sheet:'Contractor_Ledger', row_index:x.row_index}
         })));
     return;
   }
 
   if(STATE.tab==='gst'){
-    title.textContent='GST vs Non-GST Bills'; sub.textContent='Latest entries first · Base amount, GST %, GST amount, and Total breakdown';
+    title.textContent='GST vs Non-GST Bills'; sub.textContent='Latest entries first · IST (UTC+5:30) · Base amount, GST %, GST amount, and Total breakdown';
     const list = [
-      ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
-      ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),billCell(x.r[9]),esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
+      ...matIn.map(x=>({cells:[esc(fmtDateIST(x.r[0])),'Material_In',esc(x.r[1]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
+      ...exp.map(x=>({cells:[esc(fmtDateIST(x.r[0])),'Expense',esc(x.r[1]),esc(x.r[6]),billCell(x.r[9]),esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
     ];
     el.innerHTML = makeTable(['Date','Source','Item/Category','Party','Bill','GST Type','Base Amt','GST %','GST Amt','Total','Action'], list);
     return;
@@ -1035,9 +1051,9 @@ function render(){
   };
   const [t, s, items] = expTabMap[STATE.tab];
   title.textContent = t;
-  sub.textContent = s;
+  sub.textContent = s + ' · IST (UTC+5:30)';
   el.innerHTML = makeTable(['Date','Category','Description','Base Amt','GST Amt','Total','Party','Status','Photo','Notes','Action'], items.map(x=>({
-    cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),fmt(x.r[3]),fmt(x.r[4]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),billCell(x.r[9]),esc(x.r[9])],
+    cells:[esc(fmtDateIST(x.r[0])),esc(x.r[1]),esc(x.r[2]),fmt(x.r[3]),fmt(x.r[4]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),billCell(x.r[9]),esc(x.r[9])],
     deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}
   })));
 }
