@@ -402,6 +402,7 @@ def erp_app():
       <option value="CONT">CONT — Contractor Ledger</option>
     </select>
     <input id="eParty" placeholder="Material / Vendor / Contractor / Category"/>
+    <input id="eVendor" placeholder="Vendor / Party Name (for IN / EXP, e.g. Sharma Traders)"/>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
       <input id="eQtyOrAmt" type="number" step="any" placeholder="Qty or Amount"/>
       <select id="eUnit">
@@ -504,6 +505,7 @@ function closeModal(){ document.getElementById('modalBg').style.display='none'; 
 async function submitEntry(){
   const type = document.getElementById('eType').value;
   const party = document.getElementById('eParty').value.trim();
+  const vendor = document.getElementById('eVendor').value.trim();
   const val = num(document.getElementById('eQtyOrAmt').value);
   const unit = document.getElementById('eUnit').value || 'Nos';
   const extra = document.getElementById('eRateOrMode').value.trim();
@@ -518,18 +520,25 @@ async function submitEntry(){
     parsed.base_amount = Math.round(parsed.qty * parsed.rate * 100) / 100;
     parsed.gst_amount = Math.round(parsed.base_amount * (gst_pct / 100) * 100) / 100;
     parsed.total_amount = Math.round((parsed.base_amount + parsed.gst_amount) * 100) / 100;
+    parsed.supplier_or_party = vendor;
   }
   else if(type==='OUT'){ parsed.material=party; parsed.qty=val; parsed.work_area=extra||'Site'; }
-  else if(type==='PAY'){ parsed.supplier_or_party=party; parsed.amount=val; parsed.mode=extra||'UPI'; }
+  else if(type==='PAY'){ parsed.supplier_or_party=vendor||party; parsed.amount=val; parsed.mode=extra||'UPI'; }
   else if(type==='CONT'){
     const isFinal = /\b(final|complete|completed|full|settle|settled|done|closed)\b/i.test(description);
-    parsed.supplier_or_party = party;
+    parsed.supplier_or_party = vendor||party;
     parsed.amount = val;
     parsed.mode = extra || 'UPI';
     parsed.entry_type = isFinal ? 'Final Payment' : 'Advance';
   }
-  else { parsed.category=party||'Miscellaneous'; parsed.amount=val; parsed.mode=extra||'UPI'; }
-  await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit}`, parsed})});
+  else {
+    parsed.category = party || 'Miscellaneous';
+    parsed.amount = val;
+    parsed.mode = extra || 'UPI';
+    parsed.supplier_or_party = vendor;
+  }
+  await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
+  document.getElementById('eVendor').value = '';
   closeModal();
   loadErp();
 }
@@ -589,26 +598,28 @@ function buildStockBalance(matInItems, matOutItems){
   for(const it of matInItems){
     const label = String(it.r[1] || 'Material').trim();
     const k = normalizeMatKey(label);
-    const cur = map.get(k) || { name: label, unit: it.r[3] || 'Nos', inQty: 0, outQty: 0 };
+    const isRmc = /\b(rmc|ready\s*mix|concrete\s*mix)\b/i.test(label + ' ' + String(it.r[12] || ''));
+    const cur = map.get(k) || { name: label, unit: it.r[3] || 'Nos', inQty: 0, outQty: 0, isRmc: false };
     cur.inQty += num(it.r[2]);
     if(it.r[3]) cur.unit = it.r[3];
+    if(isRmc) cur.isRmc = true;
     map.set(k, cur);
   }
   for(const it of matOutItems){
     const label = String(it.r[1] || 'Material').trim();
     const k = normalizeMatKey(label);
-    const cur = map.get(k) || { name: label, unit: 'Nos', inQty: 0, outQty: 0 };
+    const cur = map.get(k) || { name: label, unit: 'Nos', inQty: 0, outQty: 0, isRmc: false };
     cur.outQty += num(it.r[2]);
     map.set(k, cur);
   }
   return Array.from(map.values()).map(m => {
-    const bal = m.inQty - m.outQty;
-    const isLow = bal <= 0;
-    const statusBadge = isLow
-      ? '<span class="pill-low">Low / Out</span>'
-      : '<span class="pill-ok">OK</span>';
+    const effOut = m.isRmc ? m.inQty : m.outQty;
+    const bal = m.isRmc ? 0 : (m.inQty - m.outQty);
+    const statusBadge = m.isRmc
+      ? '<span class="pill-ok">Consumed (RMC)</span>'
+      : (bal <= 0 ? '<span class="pill-low">Low / Out</span>' : '<span class="pill-ok">OK</span>');
     return {
-      cells: [esc(m.name), m.inQty, m.outQty, `<strong>${bal}</strong>`, esc(m.unit), statusBadge]
+      cells: [esc(m.name), m.inQty, effOut, `<strong>${bal}</strong>`, esc(m.unit), statusBadge]
     };
   });
 }
