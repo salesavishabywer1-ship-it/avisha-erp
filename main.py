@@ -96,8 +96,8 @@ def _append_cache(parsed: dict[str, Any], raw: str) -> None:
         data["Material_In"].append([
             now, parsed.get("material") or "Material", qty, parsed.get("unit") or "Nos",
             rate, base, gst_pct / 100.0, gst_amt, total,
-            parsed.get("supplier_or_party") or "", photo_url,
-            gst_type, desc,
+            parsed.get("supplier_or_party") or "", parsed.get("bill_no") or "",
+            photo_url, gst_type, desc,
         ])
         if parsed.get("auto_out") and qty > 0:
             data["Material_Out"].append([
@@ -356,8 +356,8 @@ def erp_app():
   .pill-ok{display:inline-block;padding:3px 9px;border-radius:999px;background:#dcfce7;color:#166534;font-size:11px;font-weight:700}
   .pill-low{display:inline-block;padding:3px 9px;border-radius:999px;background:#fee2e2;color:#991b1b;font-size:11px;font-weight:700}
   .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;padding:16px;z-index:20}
-  .modal{background:#fff;border-radius:16px;padding:18px;width:100%;max-width:440px}
-  .modal input,.modal select,.modal textarea,.login-box input{width:100%;padding:10px;margin:8px 0 12px;border:1px solid #d6cec0;border-radius:8px}
+  .modal{background:#fff;border-radius:16px;padding:18px;width:100%;max-width:440px;max-height:92vh;overflow-y:auto}
+  .modal input,.modal select,.modal textarea,.login-box input{width:100%;padding:10px;margin:6px 0 10px;border:1px solid #d6cec0;border-radius:8px}
   a.bill-link{color:#1d4ed8;font-weight:700;text-decoration:none}
 </style>
 </head>
@@ -421,18 +421,62 @@ def erp_app():
       <option value="IN">IN — Material Stock In</option>
       <option value="OUT">OUT — Material Stock Out</option>
       <option value="PAY">PAY — Vendor Payment</option>
-      <option value="EXP">EXP — Expense (Legal / Misc / Sales)</option>
       <option value="CONT">CONT — Contractor Ledger</option>
+      <option value="EXP">EXP — Expense (Sales / Legal / Misc)</option>
     </select>
     <select id="eInMode">
       <option value="stock">Stock (Keep in Inventory)</option>
       <option value="use">Direct Use (Consumed — Balance 0)</option>
     </select>
-    <input id="eParty" placeholder="Material / Vendor / Contractor / Category"/>
-    <input id="eVendor" placeholder="Vendor / Party Name (for IN / EXP, e.g. Sharma Traders)"/>
-    <label style="font-size:12px;color:#4a3f35;font-weight:700">Bill Photo / PDF (optional)</label>
+    <input id="eParty" placeholder="Material / Work Area / Category"/>
+    <input id="eVendor" placeholder="Vendor / Contractor / Party Name"/>
+    <label style="font-size:12px;color:#4a3f35;font-weight:700">Bill / Receipt / Cheque Photo (optional)</label>
     <input id="eBillPhoto" type="file" accept="image/*,application/pdf"/>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+
+    <div id="ePayFields" style="display:none;background:#faf6ef;border:1px solid #dfd6c7;border-radius:10px;padding:10px;margin:6px 0 10px">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <select id="ePayStage">
+          <option value="Advance">Advance</option>
+          <option value="Final Payment">Final Payment</option>
+          <option value="Bill">Bill / Payable</option>
+        </select>
+        <select id="ePayMode" onchange="togglePayRef()">
+          <option value="UPI">UPI</option>
+          <option value="Cheque">Cheque</option>
+          <option value="Cash">Cash</option>
+          <option value="NEFT/RTGS">NEFT / RTGS</option>
+        </select>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+        <input id="eTotalPayable" type="number" step="any" placeholder="Total Payable / Deal ₹"/>
+        <input id="eRefOrUpi" placeholder="UPI ID / Cheque No. / Ref"/>
+      </div>
+    </div>
+
+    <div id="eExpFields" style="display:none;background:#faf6ef;border:1px solid #dfd6c7;border-radius:10px;padding:10px;margin:6px 0 10px">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <select id="eExpBucket">
+          <option value="Miscellaneous">Miscellaneous</option>
+          <option value="Sales">Sales / Brokerage</option>
+          <option value="Legal">Legal / RERA</option>
+        </select>
+        <select id="eExpStatus">
+          <option value="Paid">Paid</option>
+          <option value="Pending">Pending</option>
+        </select>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">
+        <select id="eExpMode">
+          <option value="UPI">UPI</option>
+          <option value="Cheque">Cheque</option>
+          <option value="Cash">Cash</option>
+          <option value="NEFT/RTGS">NEFT / RTGS</option>
+        </select>
+        <input id="eExpRef" placeholder="UTR / Cheque / Receipt Ref"/>
+      </div>
+    </div>
+
+    <div id="eMatRow" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
       <input id="eQtyOrAmt" type="number" step="any" placeholder="Qty or Amount"/>
       <select id="eUnit">
         <option value="Nos">Nos</option>
@@ -450,16 +494,16 @@ def erp_app():
         <option value="Bundle">Bundle</option>
         <option value="Trip">Trip</option>
       </select>
-      <input id="eRateOrMode" placeholder="Rate (IN) or Mode"/>
+      <input id="eRateOrMode" placeholder="Rate (IN) or Area"/>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+    <div id="eGstRow" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
       <select id="eGst" onchange="document.getElementById('eGstPct').value = this.value==='GST' ? 18 : 0">
         <option value="Non-GST">Non-GST</option>
         <option value="GST">GST</option>
       </select>
       <input id="eGstPct" type="number" step="any" value="0" placeholder="GST % (e.g. 12, 18)"/>
     </div>
-    <textarea id="eNotes" rows="2" placeholder="Description / Notes (use 'full payment' or 'completed' for final contractor payment)"></textarea>
+    <textarea id="eNotes" rows="2" placeholder="Description / Notes"></textarea>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button class="btn" onclick="closeModal()">Cancel</button>
       <button class="btn btn-dark" id="saveBtn" onclick="submitEntry()">Save</button>
@@ -472,6 +516,11 @@ let STATE = { data:{}, summary:{}, tab:'summary' };
 const fmt = n => '₹' + Number(n || 0).toLocaleString('en-IN', {maximumFractionDigits:0});
 const num = v => { const n = Number(v); return isNaN(n) ? 0 : n; };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+
+function extractUrl(text){
+  const m = String(text || '').match(/https?:\/\/\S+/i);
+  return m ? m[0] : '';
+}
 
 function pickMatBillUrl(r){
   if(!Array.isArray(r)) return '';
@@ -497,7 +546,7 @@ function pickMatNotes(r){
 }
 
 function billCell(val){
-  const s = String(val || '').trim();
+  const s = extractUrl(val) || String(val || '').trim();
   if (/^https?:\/\//i.test(s)) {
     return `<a class="bill-link" href="${esc(s)}" target="_blank" rel="noopener">View Bill</a>`;
   }
@@ -517,9 +566,37 @@ function fmtGstPct(val){
   return (Math.round(pct * 10) / 10) + '%';
 }
 
+function togglePayRef(){
+  const mode = document.getElementById('ePayMode').value;
+  const refInp = document.getElementById('eRefOrUpi');
+  if (mode === 'Cheque') refInp.placeholder = 'Cheque No. & Bank';
+  else if (mode === 'UPI') refInp.placeholder = 'UPI ID / UTR Ref';
+  else if (mode === 'Cash') refInp.placeholder = 'Receiver / Voucher No.';
+  else refInp.placeholder = 'NEFT / RTGS UTR No.';
+}
+
 function toggleInMode(){
   const t = document.getElementById('eType').value;
-  document.getElementById('eInMode').style.display = t === 'IN' ? 'block' : 'none';
+  const isMatIn = t === 'IN';
+  const isMatOut = t === 'OUT';
+  const isPayOrCont = (t === 'PAY' || t === 'CONT');
+  const isExp = t === 'EXP';
+
+  document.getElementById('eInMode').style.display = isMatIn ? 'block' : 'none';
+  document.getElementById('ePayFields').style.display = isPayOrCont ? 'block' : 'none';
+  document.getElementById('eExpFields').style.display = isExp ? 'block' : 'none';
+
+  document.getElementById('eUnit').style.display = (isMatIn || isMatOut) ? 'block' : 'none';
+  document.getElementById('eRateOrMode').style.display = (isMatIn || isMatOut) ? 'block' : 'none';
+  document.getElementById('eGstRow').style.display = (isMatIn || isExp) ? 'grid' : 'none';
+
+  const qtyInp = document.getElementById('eQtyOrAmt');
+  if (isPayOrCont) qtyInp.placeholder = 'Paying Now ₹';
+  else if (isExp) qtyInp.placeholder = 'Expense Amount ₹';
+  else if (isMatOut) qtyInp.placeholder = 'Qty Out';
+  else qtyInp.placeholder = 'Qty In';
+
+  if (isPayOrCont) togglePayRef();
 }
 
 function rowsWithIdx(name){
@@ -603,8 +680,8 @@ async function submitEntry(){
     let description = document.getElementById('eNotes').value.trim();
 
     const billUrl = await uploadBillPhotoIfAny();
-
     const parsed = { type, unit, gst_type, gst_pct, bill_no: billUrl, photo_url: billUrl };
+
     if(type==='IN'){
       parsed.material = party;
       parsed.qty = val;
@@ -619,24 +696,56 @@ async function submitEntry(){
         description = (description ? description + ' ' : '') + '[DIRECT_USE]';
       }
     }
-    else if(type==='OUT'){ parsed.material=party; parsed.qty=val; parsed.work_area=extra||'Site'; }
-    else if(type==='PAY'){ parsed.supplier_or_party=vendor||party; parsed.amount=val; parsed.mode=extra||'UPI'; }
-    else if(type==='CONT'){
-      const isFinal = /\b(final|complete|completed|full|settle|settled|done|closed)\b/i.test(description);
-      parsed.supplier_or_party = vendor||party;
+    else if(type==='OUT'){
+      parsed.material = party;
+      parsed.qty = val;
+      parsed.work_area = extra || 'Site';
+    }
+    else if(type==='PAY' || type==='CONT'){
+      const stage = document.getElementById('ePayStage').value;
+      const mode = document.getElementById('ePayMode').value;
+      const totalPayable = num(document.getElementById('eTotalPayable').value);
+      const refNo = document.getElementById('eRefOrUpi').value.trim();
+      parsed.supplier_or_party = vendor || party;
+      parsed.work_area = party || 'Site';
       parsed.amount = val;
-      parsed.mode = extra || 'UPI';
-      parsed.entry_type = isFinal ? 'Final Payment' : 'Advance';
+      parsed.mode = mode;
+      parsed.ref_no = refNo;
+      parsed.entry_type = stage;
+      const noteBits = [
+        `[${stage}]`,
+        mode ? `Mode: ${mode}` : '',
+        refNo ? `Ref: ${refNo}` : '',
+        totalPayable > 0 ? `Total Payable: ₹${totalPayable}` : '',
+        billUrl ? `Photo: ${billUrl}` : ''
+      ].filter(Boolean);
+      description = [description, noteBits.join(' | ')].filter(Boolean).join(' — ');
     }
     else {
-      parsed.category = party || 'Miscellaneous';
+      const bucket = document.getElementById('eExpBucket').value;
+      const status = document.getElementById('eExpStatus').value;
+      const mode = document.getElementById('eExpMode').value;
+      const refNo = document.getElementById('eExpRef').value.trim();
+      parsed.category = party ? `${bucket} — ${party}` : bucket;
       parsed.amount = val;
-      parsed.mode = extra || 'UPI';
+      parsed.mode = mode;
+      parsed.status = status;
       parsed.supplier_or_party = vendor;
+      const noteBits = [
+        `[${status}]`,
+        `Mode: ${mode}`,
+        refNo ? `Ref: ${refNo}` : '',
+        billUrl ? `Photo: ${billUrl}` : ''
+      ].filter(Boolean);
+      description = [description, noteBits.join(' | ')].filter(Boolean).join(' — ');
     }
+
     parsed.description = description;
     await fetch('/api/erp/entry', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({raw:`${type} ${party} ${val} ${unit} ${vendor}`, parsed})});
     document.getElementById('eVendor').value = '';
+    document.getElementById('eTotalPayable').value = '';
+    document.getElementById('eRefOrUpi').value = '';
+    document.getElementById('eExpRef').value = '';
     document.getElementById('eBillPhoto').value = '';
     closeModal();
     await loadErp();
@@ -867,8 +976,8 @@ function render(){
       + '<h3>Vendor Ledger Summary</h3>'
       + makeTable(['Vendor','Billed','Paid','Pending','Advance','Status'], buildPartyLedger(billMap, payMap))
       + '<h3>Payment Entries</h3>'
-      + makeTable(['Date','Vendor','Amount','Mode','Ref','GST','Notes','Action'], pay.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),fmt(x.r[2]),esc(x.r[3]),esc(x.r[4]),esc(x.r[5]),esc(x.r[6])],
+      + makeTable(['Date','Vendor','Amount','Mode','Ref','Photo','GST','Notes','Action'], pay.map(x=>({
+          cells:[esc(x.r[0]),esc(x.r[1]),fmt(x.r[2]),esc(x.r[3]),esc(x.r[4]),billCell(x.r[6]),esc(x.r[5]),esc(x.r[6])],
           deleteMeta:{sheet:'Vendor_Payments', row_index:x.row_index}
         })));
     return;
@@ -902,8 +1011,8 @@ function render(){
       + '<h3>Contractor Ledger Summary</h3>'
       + makeTable(['Contractor','Bills','Paid / Advance','Pending','Advance','Status'], buildPartyLedger(billMap, payMap, finalSet))
       + '<h3>Ledger Entries</h3>'
-      + makeTable(['Date','Contractor','Work Area','Type','Amount','Mode','Ref','Notes','Action'], cont.map(x=>({
-          cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),esc(x.r[3]),fmt(x.r[4]),esc(x.r[5]),esc(x.r[6]),esc(x.r[7])],
+      + makeTable(['Date','Contractor','Work Area','Type','Amount','Mode','Ref','Photo','Notes','Action'], cont.map(x=>({
+          cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),esc(x.r[3]),fmt(x.r[4]),esc(x.r[5]),esc(x.r[6]),billCell(x.r[7]),esc(x.r[7])],
           deleteMeta:{sheet:'Contractor_Ledger', row_index:x.row_index}
         })));
     return;
@@ -913,7 +1022,7 @@ function render(){
     title.textContent='GST vs Non-GST Bills'; sub.textContent='Latest entries first · Base amount, GST %, GST amount, and Total breakdown';
     const list = [
       ...matIn.map(x=>({cells:[esc(x.r[0]),'Material_In',esc(x.r[1]),esc(x.r[9]),billCell(pickMatBillUrl(x.r)),esc(pickMatGstType(x.r)),fmt(x.r[5]),fmtGstPct(x.r[6]),fmt(x.r[7]),fmt(x.r[8])], deleteMeta:{sheet:'Material_In', row_index:x.row_index}})),
-      ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),'-',esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
+      ...exp.map(x=>({cells:[esc(x.r[0]),'Expense',esc(x.r[1]),esc(x.r[6]),billCell(x.r[9]),esc(x.r[8]||(num(x.r[4])>0?'GST':'Non-GST')),fmt(x.r[3]),'-',fmt(x.r[4]),fmt(x.r[5])], deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}}))
     ];
     el.innerHTML = makeTable(['Date','Source','Item/Category','Party','Bill','GST Type','Base Amt','GST %','GST Amt','Total','Action'], list);
     return;
@@ -927,8 +1036,8 @@ function render(){
   const [t, s, items] = expTabMap[STATE.tab];
   title.textContent = t;
   sub.textContent = s;
-  el.innerHTML = makeTable(['Date','Category','Description','Base Amt','GST Amt','Total','Party','Status','Notes','Action'], items.map(x=>({
-    cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),fmt(x.r[3]),fmt(x.r[4]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),esc(x.r[9])],
+  el.innerHTML = makeTable(['Date','Category','Description','Base Amt','GST Amt','Total','Party','Status','Photo','Notes','Action'], items.map(x=>({
+    cells:[esc(x.r[0]),esc(x.r[1]),esc(x.r[2]),fmt(x.r[3]),fmt(x.r[4]),fmt(x.r[5]),esc(x.r[6]),esc(x.r[7]||'Paid'),billCell(x.r[9]),esc(x.r[9])],
     deleteMeta:{sheet:'Other_Expenses', row_index:x.row_index}
   })));
 }
